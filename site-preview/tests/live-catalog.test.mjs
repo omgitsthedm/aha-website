@@ -220,6 +220,26 @@ test("feeds equal the build with nothing live, and advertise a live product the 
   assert.equal(await (await handleFeeds(new Request("https://afterhoursagenda.com/feeds/google.xml"), production, { catalog: failing })).text(), baseline);
 });
 
+test("the live sitemap dates only documented product changes", async () => {
+  const production = { deploy: { context: "production" } };
+  const fixtures = [
+    { slug: "updated", publishedAt: "2026-09-01", updatedAt: "2026-11-03T16:24:00.000Z" },
+    { slug: "published", publishedAt: "2026-10-04", updatedAt: "2026-02-31" },
+    { slug: "undated" },
+    { slug: "future", updatedAt: "2027-01-01" },
+  ];
+  const request = new Request("https://afterhoursagenda.com/sitemap-live.xml");
+  const result = await handleFeeds(request, production, {
+    catalog: async () => ({ products: fixtures, liveProducts: fixtures }),
+    now: Date.parse("2026-11-29T12:00:00Z"),
+  });
+  const sitemap = await result.text();
+  assert.match(sitemap, /updated\/<\/loc><lastmod>2026-11-03<\/lastmod>/);
+  assert.match(sitemap, /published\/<\/loc><lastmod>2026-10-04<\/lastmod>/);
+  assert.match(sitemap, /undated\/<\/loc><\/url>/);
+  assert.match(sitemap, /future\/<\/loc><\/url>/);
+});
+
 test("live JSON gives the shop escaped cards and the bag exact sizes and prices", async () => {
   const product = liveProduct();
   product.title = `Night "Shift" <Crew>`;
@@ -266,6 +286,14 @@ test("OpenAI feed: every size has the required fields, groups by product, and in
     assert.match(row.image_url, /^https:\/\/afterhoursagenda\.com\/images\/.+\.jpg$/);
     assert.notEqual(row.group_id, row.item_id);
     assert.deepEqual(Object.keys(row.variant_dict), ["color", "size"]);
+    assert.deepEqual(row.target_countries, ["US"]);
+    assert.equal(row.store_country, "US");
+    assert.equal(row.seller_url, "https://afterhoursagenda.com");
+    assert.equal(row.return_policy, row.seller_url + "/returns/");
+    assert.equal(row.accepts_returns, true);
+    assert.equal(row.return_deadline_in_days, 30);
+    assert.equal(new Set([row.image_url, ...row.additional_image_urls]).size, 4);
+    for (const photo of row.additional_image_urls) assert.match(photo, /^https:\/\/afterhoursagenda\.com\/images\/.+\.jpg$/);
     assert.equal(row.is_eligible_checkout, false);
     assert.equal(AHA_FULFILLMENT_CATALOG[row.item_id].priceCents, Math.round(Number(row.price.split(" ")[0]) * 100), "feed price equals checkout price");
   }

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {merchantGroupId, merchantGroupName} from '../server/catalog/merchant-groups.mjs';
+import {feedXml} from '../scripts/feeds.mjs';
 
 const products=JSON.parse(await readFile(new URL('../src/data/products.json',import.meta.url),'utf8'));
 const legacyYikes=Object.freeze([
@@ -60,13 +62,21 @@ test('Google and Meta feeds enumerate each approved variant with garment imagery
  for(const name of ['google.xml','meta.xml']){
   const xml=await readFile(new URL(`../dist/feeds/${name}`,import.meta.url),'utf8');
   assert.equal((xml.match(/<item>/g)||[]).length,variants.length);
+  const itemsById=new Map([...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(([,item])=>[item.match(/<g:id>([^<]+)<\/g:id>/)[1],item]));
   for(const {product,variant} of variants){
-   assert.ok(xml.includes(`<g:id>${variant.id}</g:id>`));
-   assert.ok(xml.includes(`<g:item_group_id>${product.squareItemId}</g:item_group_id>`));
-   assert.ok(xml.includes(`<g:title>${product.title} — ${product.color} — ${variant.size}</g:title>`));
-   assert.ok(xml.includes(`<g:color>${product.color}</g:color>`));
-   assert.ok(xml.includes(`<g:product_type>${xmlEscape(product.feed.productType)}</g:product_type>`));
-   assert.ok(xml.includes(`<g:size>${variant.size}</g:size>`));
+   const item=itemsById.get(variant.id);
+   assert.ok(item,variant.id);
+   assert.ok(item.includes(`<g:item_group_id>${merchantGroupId(product)}</g:item_group_id>`));
+   assert.ok(item.includes(`<g:title>${product.title} — ${product.color} — ${variant.size}</g:title>`));
+   assert.ok(item.includes(`<g:color>${product.color}</g:color>`));
+   assert.ok(item.includes(`<g:product_type>${xmlEscape(product.feed.productType)}</g:product_type>`));
+   assert.ok(item.includes(`<g:size>${variant.size}</g:size>`));
+   if (name === 'google.xml') {
+     assert.match(item, /<g:min_handling_time>5<\/g:min_handling_time><g:max_handling_time>7<\/g:max_handling_time>/);
+     assert.match(item, /<g:min_transit_time>3<\/g:min_transit_time><g:max_transit_time>7<\/g:max_transit_time>/);
+   } else {
+     assert.doesNotMatch(item, /<g:min_handling_time>/);
+   }
   }
   assert.equal((xml.match(/<g:additional_image_link>/g)||[]).length,variants.length*3);
   assert.equal((xml.match(/<g:structured_description>/g)||[]).length,variants.length);
@@ -77,4 +87,33 @@ test('Google and Meta feeds enumerate each approved variant with garment imagery
   assert.ok(!xml.includes('<g:inventory>'));
   assert.equal((xml.match(/<g:price>0\.00 USD<\/g:price>/g)||[]).length,variants.length);
  }
+});
+
+test('Google can identify the actual garment choices and size-specific finished measurements', () => {
+  const named = slug => products.find(product => product.slug === slug);
+  const black = named('insomniac-ss4500-black');
+  const grey = named('insomniac-ss4500-grey-heather');
+  const beanie = named('after-hours-agenda-heritage-beanie-sp12-black');
+  const redBeanie = named('after-hours-agenda-heritage-beanie-sp12-red');
+  const crop = named('yikes-cropped-hoodie');
+  const catalog = [black, grey, beanie, redBeanie, crop];
+  const listing = (xml, id) => [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)]
+    .map(match => match[1]).find(item => item.includes(`<g:id>${id}</g:id>`));
+  const xml = feedXml(catalog, 'https://afterhoursagenda.com');
+  const dimension = (name, value) => `<g:variant_option><g:name>${name}</g:name><g:value>${value}</g:value></g:variant_option>`;
+  const medium = listing(xml, black.variants.find(v => v.size === 'M').id);
+  assert.ok(medium.includes(dimension('size', 'M')) && medium.includes(dimension('color', 'Black')));
+  assert.ok(medium.includes(`<g:item_group_title>${merchantGroupName(black)}</g:item_group_title>`));
+  assert.ok(listing(xml, grey.variants[0].id).includes('<g:item_group_title>Insomniac Hoodie</g:item_group_title>'));
+  const cap = listing(xml, beanie.variants[0].id);
+  assert.ok(cap.includes(dimension('color', 'Black')));
+  assert.doesNotMatch(cap, /<g:name>size<\/g:name>|Chest width/);
+  assert.match(cap, /<g:attribute_name>Unfolded height<\/g:attribute_name><g:attribute_value>12 in</);
+  const xs = listing(xml, crop.variants.find(v => v.size === 'XS').id);
+  assert.match(xs, /<g:attribute_name>Chest width \(laid flat\)<\/g:attribute_name><g:attribute_value>20.75 in</);
+  assert.match(xs, /<g:attribute_name>Body length<\/g:attribute_name><g:attribute_value>17.25 in</);
+  assert.doesNotMatch(xs, /<g:name>color<\/g:name>/);
+  const single = feedXml([{ ...crop, variants: [crop.variants[0]], sizeGuide: [] }], 'https://afterhoursagenda.com');
+  assert.doesNotMatch(single, /<g:variant_option>|<g:item_group_title>|<g:product_detail>/);
+  assert.doesNotMatch(feedXml(catalog, 'https://afterhoursagenda.com', 'meta'), /<g:variant_option>|<g:product_detail>/);
 });

@@ -5,6 +5,12 @@
 // Do not advertise ReturnByMail for the owner’s contact-led, returnless resolution.
 import delivery from "../../src/data/delivery.json" with { type: "json" };
 
+import { INTERNATIONAL_SHIPPING_CENTS } from "../checkout/catalog.mjs";
+
+export const internationalShippingPrice = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 2,
+}).format(INTERNATIONAL_SHIPPING_CENTS / 100);
+
 const [productionMin, productionMax] = delivery.productionBusinessDays;
 const [transitMin, transitMax] = delivery.domesticShippingBusinessDays;
 
@@ -15,7 +21,8 @@ export const SHIPPING_DETAILS = Object.freeze({
   deliveryTime: {
     "@type": "ShippingDeliveryTime",
     handlingTime: { "@type": "QuantitativeValue", minValue: productionMin, maxValue: productionMax, unitCode: "DAY" },
-    transitTime: { "@type": "QuantitativeValue", minValue: transitMin, maxValue: transitMax, unitCode: "DAY" },
+    // The arrival date shown to customers includes one contingency window after dispatch.
+    transitTime: { "@type": "QuantitativeValue", minValue: transitMin, maxValue: transitMax + delivery.bufferBusinessDays, unitCode: "DAY" },
   },
 });
 
@@ -25,6 +32,7 @@ export const RETURN_POLICY = Object.freeze({
   returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
   merchantReturnDays: 30,
   merchantReturnLink: "https://afterhoursagenda.com/returns/",
+  description: "Contact the store within 30 days of delivery. No return shipment is needed for an approved exchange or refund.",
   refundType: "https://schema.org/FullRefund",
   returnFees: "https://schema.org/FreeReturn",
 });

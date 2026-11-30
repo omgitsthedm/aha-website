@@ -1,7 +1,8 @@
 import products from "./products.json" with { type: "json" };
 import client from "../../client.config.json" with { type: "json" };
 import { collectionSlug, collectionsInOrder } from "./collections.ts";
-import { allOffSale, onSale } from "../../server/catalog/off-sale.mjs";
+import { allOffSale, isOffSale, onSale } from "../../server/catalog/off-sale.mjs";
+import { garmentGroup } from "../../server/catalog/garments.mjs";
 
 export const brand = {
   name: client.client.name,
@@ -112,6 +113,7 @@ export const routes = [
   "/updates/",
   "/faq/",
   "/shop/",
+  ...(products.some(piece => garmentGroup(piece.typeLabel) === "long-sleeves" && !isOffSale(piece.slug)) ? ["/shop/guides/long-sleeves/"] : []),
   // Products off sale (src/data/off-sale.json) and collections with nothing on sale stay out of the sitemap.
   ...collectionsInOrder().filter(([, pieces]) => pieces.length && !allOffSale(pieces)).map(([name]) => `/shop/${collectionSlug(name)}/`),
   ...(onSale(products) as typeof products).map((product) => `/shop/${product.slug}/`),
