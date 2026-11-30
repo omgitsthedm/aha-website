@@ -9,6 +9,19 @@ import { onSale } from "../../server/catalog/off-sale.mjs";
 // bought; with nothing published live they are byte-identical to the build.
 const PRODUCTION_ORIGIN = SITE_ORIGIN;
 
+function sitemapDate(product, now) {
+  // The catalog writes ISO timestamps. Older records can have only a publication day.
+  for (const stamp of [product.updatedAt, product.publishedAt]) {
+    if (typeof stamp !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?$/.test(stamp)) continue;
+    const instant = Date.parse(stamp);
+    if (Number.isFinite(instant) && instant <= now) {
+      const day = new Date(instant).toISOString().slice(0, 10);
+      if (day === stamp.slice(0, 10)) return day;
+    }
+  }
+  return null;
+}
+
 export async function handleFeeds(request, context, { catalog = currentCatalog, drops = DROPS, now = Date.now() } = {}) {
   const url = new URL(request.url);
   const origin = context?.deploy?.context === "production" ? PRODUCTION_ORIGIN : url.origin;
@@ -28,7 +41,12 @@ export async function handleFeeds(request, context, { catalog = currentCatalog, 
     return untilRelease ? { ...headers, "Netlify-CDN-Cache-Control": `public, durable, s-maxage=${untilRelease}` } : headers;
   };
   if (url.pathname === "/sitemap-live.xml") {
-    const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${live.map((product) => `<url><loc>${origin}/shop/${product.slug}/</loc><lastmod>${String(product.updatedAt ?? product.publishedAt ?? "").slice(0, 10) || new Date().toISOString().slice(0, 10)}</lastmod></url>`).join("")}</urlset>\n`;
+    const entries = live.map((product) => {
+      const day = sitemapDate(product, now);
+      const lastmod = day ? `<lastmod>${day}</lastmod>` : "";
+      return `<url><loc>${origin}/shop/${product.slug}/</loc>${lastmod}</url>`;
+    });
+    const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.join("")}</urlset>\n`;
     return new Response(body, { headers: { "content-type": "application/xml; charset=utf-8", ...catalogCacheHeaders(["sitemap"]) } });
   }
   if (url.pathname === "/feeds/openai.jsonl.gz") {

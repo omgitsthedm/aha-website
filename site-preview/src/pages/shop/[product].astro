@@ -3,12 +3,14 @@ import Site from '../../layouts/Site.astro';
 import ProductImage from '../../components/ProductImage.astro';
 import ProductCard from '../../components/ProductCard.astro';
 import products from '../../data/products.json';
-import { measurementGuide, otherColors, swatchFor } from '../../../server/catalog/garments.mjs';
+import { garmentGroup, measurementGuide, swatchFor } from '../../../server/catalog/garments.mjs';
+import { otherColors } from '../../../server/catalog/merchant-groups.mjs';
 import { recommendationsFor } from '../../../server/catalog/recommendations.mjs';
 import { productDescription } from '../../../server/catalog/metadata.mjs';
 import { dropFor, dropNote, dropStage } from '../../../server/catalog/drops.mjs';
 import { isOffSale } from '../../../server/catalog/off-sale.mjs';
-import { RETURN_POLICY, SHIPPING_DETAILS } from '../../../server/catalog/offer-terms.mjs';
+import { internationalShippingPrice } from "../../../server/catalog/offer-terms.mjs";
+import { productGroupSchema } from '../../../server/catalog/product-schema.mjs';
 export function getStaticPaths(){return products.map(product=>({params:{product:product.slug},props:{product}}));}
 const {product}=Astro.props;
 const origin=Astro.site!.origin;
@@ -20,16 +22,10 @@ const siblings: typeof products = otherColors(product, products);
 const drop = dropStage(dropFor(product.slug)) === 'released' ? null : dropFor(product.slug);
 // Off sale (src/data/off-sale.json): kept for Restore to sale, but not indexed and not offered.
 const offSale = isOffSale(product.slug);
-const productSchema={
- '@context':'https://schema.org','@type':'ProductGroup',name:`${product.title} — ${product.color}`,description:product.description,
- productGroupID:product.squareItemId,brand:{'@type':'Brand',name:'After Hours Agenda'},color:product.color,material:product.composition,
- image:gallery.map(i=>new URL(i.feedImage,origin).href),variesBy:['https://schema.org/size'],
- hasVariant:product.variants.map(v=>({'@type':'Product',name:`${product.title} — ${product.color} — ${v.size}`,description:product.description,sku:v.sku,size:v.size,color:product.color,image:new URL(gallery[0]!.feedImage,origin).href,
- offers:{'@type':'Offer',url:`${origin}/shop/${product.slug}/?size=${encodeURIComponent(v.size)}`,price:product.price,priceCurrency:'USD',availability:offSale?'https://schema.org/Discontinued':'https://schema.org/InStock',itemCondition:'https://schema.org/NewCondition',seller:{'@type':'Organization',name:'After Hours Agenda'},shippingDetails:SHIPPING_DETAILS,hasMerchantReturnPolicy:RETURN_POLICY}}))
-};
+const productSchema = productGroupSchema(product, products, origin);
 ---
 <Site title={`${product.title} — ${product.color}`} description={productDescription(product)} image={gallery[0]!.feedImage} imageAlt={gallery[0]!.alt} imageWidth={gallery[0]!.width} imageHeight={gallery[0]!.height} noindex={offSale} preloadImage={{src:gallery[0]!.src,srcset:gallery[0]!.srcset,sizes:'(max-width: 760px) calc(88vw - 36px), 46vw'}}>
- <div class="shell product-breadcrumb"><a href="/shop/"> All pieces</a><span>Fall / Winter 2026</span></div>
+ <div class="shell product-breadcrumb"><a href="/shop/"> All pieces</a>{garmentGroup(product.typeLabel) === 'long-sleeves' ? <a href="/shop/guides/long-sleeves/">Compare long sleeves</a> : <span>Fall / Winter 2026</span>}</div>
  <section class="shell product-layout" data-product-id={product.squareItemId} data-product-name={product.title} data-product-color={product.color} data-product-price={product.price}>
   <div class="product-visuals">
    <div class="product-gallery" role="region" tabindex="0" aria-label={`${product.title} garment views; scroll to see all four`}>
@@ -39,7 +35,7 @@ const productSchema={
   </div>
   <div class="product-details">
    <p class="label">{product.collection} / {product.typeLabel}</p><h1>{product.title}</h1>
-   <div class="product-price-row"><p class="product-price">${product.price}<span> USD</span></p><p>Free domestic shipping</p></div>
+   <div class="product-price-row"><p class="product-price">${product.price}<span> USD</span></p><p>Free U.S. shipping</p></div>
    <div class="arrival" data-arrival><p>Made to order: production takes about a week, then shipping.</p></div>
    {drop && <p class="drop-note" data-drop data-early={drop.earlyAccessAt} data-release={drop.releaseAt}>{dropNote(drop)}</p>}
    <p class="color-choice"><span class="color-swatch" style={`--swatch:${colorSwatch}`} aria-hidden="true"></span> {product.color}</p>
@@ -58,9 +54,9 @@ const productSchema={
     <div class="express-pay" data-express hidden><p class="label">Or pay now</p><button type="button" class="apple-pay-button" data-express-apple aria-label="Buy with Apple Pay" hidden><span aria-hidden="true"> Pay</span></button><div id="aha-express-google" data-express-google></div><p class="checkout-note" data-express-status aria-live="polite"></p></div>
    </form>
 
-   <p class="checkout-note">Free domestic shipping. Final tax and payment options are shown securely at checkout.</p>
+   <p class="checkout-note">Outside the U.S., shipping is {internationalShippingPrice} per order to <a href="/shipping/#destinations">these destinations</a>. Import fees may be due on delivery.</p>
    <details open><summary>Fit &amp; fabric</summary><ul class="product-facts"><li>{product.fit}.</li>{product.typeLabel !== "Beanie" && <li>{product.weightOz} oz {product.fabricType}.</li>}<li>{product.composition}.</li>{product.constructionDetails.map((detail) => <li>{detail}</li>)}{product.blank && <li>Blank: {product.blank}.</li>}<li>{product.typeLabel === "Beanie" ? "Embroidered" : "Printed"} to order in the United States{product.printMethod ? `, ${product.printMethod}` : ""}.</li></ul></details>
-   <details><summary>Shipping &amp; returns</summary><p>Made to order. Production usually takes about a week; shipping time varies by destination. Domestic shipping is free.</p><p>Need an exchange or refund? Absolutely. Contact us within 30 days of delivery and we’ll help. No return shipment is required for an approved request.</p><p><a href="/shipping/">Shipping details</a> · <a href="/returns/">Exchanges &amp; refunds</a></p></details>
+   <details><summary>Shipping &amp; returns</summary><p>Made to order. Production usually takes about a week; transit time depends on the destination.</p><p>Need an exchange or refund? Absolutely. Contact us within 30 days of delivery and we’ll help. No return shipment is required for an approved request.</p><p><a href="/shipping/">Shipping details</a> · <a href="/returns/">Exchanges &amp; refunds</a></p></details>
    <details><summary>Care</summary><p>Follow the label on your garment. Where permitted, wash cold and inside out. Do not iron directly on the {product.typeLabel === "Beanie" ? "embroidery" : "print"}.</p></details>
   </div>
  </section>

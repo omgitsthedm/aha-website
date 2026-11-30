@@ -20,7 +20,7 @@ for (const [label, width, height] of [
       if (message.type() === "error") errors.push(message.text());
     });
     for (const path of routes) {
-      const response = await page.goto(path, { waitUntil: "networkidle" });
+      const response = await page.goto(path, { waitUntil: "domcontentloaded" });
       expect(response?.status()).toBe(200);
       await page.evaluate(() => document.fonts.ready);
       await expect(page.locator("h1")).toHaveCount(1);

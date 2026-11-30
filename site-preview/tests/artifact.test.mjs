@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { OFF_SALE, onSale } from "../server/catalog/off-sale.mjs";
 const root = new URL("../dist/", import.meta.url);
 const production = process.env.AHA_PRODUCTION_BUILD === "approved";
 const origin = production
@@ -286,7 +287,6 @@ test("release digest covers every published file except its own receipt", async 
 });
 
 test("products off sale leave the sitemap, llms.txt and feeds, and their pages are noindex and discontinued", async () => {
-  const { OFF_SALE, onSale } = await import("../server/catalog/off-sale.mjs");
   const all = JSON.parse(await readFile(new URL("../src/data/products.json", import.meta.url), "utf8"));
   assert.ok(OFF_SALE.length && OFF_SALE.every((slug) => all.some((product) => product.slug === slug)), "every off-sale slug is a product");
   const sitemap = await readFile(new URL("sitemap.xml", root), "utf8");
@@ -306,10 +306,8 @@ test("products off sale leave the sitemap, llms.txt and feeds, and their pages a
     assert.match(retired, /\bhidden(?:\s|>)/, `${slug} must remain hidden`);
   }
   for (const product of onSale(all)) assert.ok(sitemap.includes(`/shop/${product.slug}/`), product.slug);
-  // Dates come from the built commit, not a fixed day.
-  const [lastmod] = sitemap.match(/<lastmod>([^<]+)<\/lastmod>/).slice(1);
-  assert.match(lastmod, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(JSON.parse(await readFile(new URL("release.json", root), "utf8")).reviewed, lastmod);
+  assert.doesNotMatch(sitemap, /<lastmod>/, "the static page list has no per-page modification dates");
+  assert.match(JSON.parse(await readFile(new URL("release.json", root), "utf8")).reviewed, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(llms.includes("Updated ") && !llms.includes("Reviewed October 15"));
 });
 test("search and shopping crawlers are welcome; AI training crawlers are not", async () => {
@@ -323,7 +321,18 @@ test("every product offer states delivery time and the 30-day free-return policy
   const offer = schema.hasVariant[0].offers;
   assert.equal(offer.hasMerchantReturnPolicy.merchantReturnDays, 30);
   assert.equal(offer.hasMerchantReturnPolicy.returnFees, "https://schema.org/FreeReturn");
-  assert.deepEqual([offer.shippingDetails.deliveryTime.handlingTime.minValue, offer.shippingDetails.deliveryTime.transitTime.maxValue], [5, 6]);
+  const termsPage = await readFile(new URL("returns/index.html", root), "utf8");
+  const organization = [...termsPage.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .flatMap(match => JSON.parse(match[1])["@graph"] ?? []).find(node => node["@type"] === "Organization");
+  assert.deepEqual(organization.hasMerchantReturnPolicy, offer.hasMerchantReturnPolicy);
+  assert.match(organization.hasMerchantReturnPolicy.description, /No return shipment/);
+  assert.doesNotMatch(termsPage, /ReturnByMail|ReturnLabelDownloadAndPrint/);
+  const delivery = JSON.parse(await readFile(new URL('../src/data/delivery.json', import.meta.url), 'utf8'));
+  const {handlingTime, transitTime} = offer.shippingDetails.deliveryTime;
+  assert.deepEqual([handlingTime.minValue, handlingTime.maxValue], delivery.productionBusinessDays);
+  assert.deepEqual([transitTime.minValue, transitTime.maxValue], [
+    delivery.domesticShippingBusinessDays[0], delivery.domesticShippingBusinessDays[1] + delivery.bufferBusinessDays,
+  ]);
 });
 test("each merchant-listing variant includes the visible product description", async () => {
   const products = JSON.parse(await readFile(new URL("../src/data/products.json", import.meta.url), "utf8"));
@@ -332,8 +341,19 @@ test("each merchant-listing variant includes the visible product description", a
     const schema = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
       .map((match) => JSON.parse(match[1])).find((entry) => entry["@type"] === "ProductGroup");
     assert.ok(product.description.trim(), `${product.slug}: description must not be empty`);
-    assert.equal(schema.hasVariant.length, product.variants.length, product.slug);
-    for (const variant of schema.hasVariant) {
+    const local = schema.hasVariant.filter(variant => variant.offers);
+    const peers = onSale(products).filter(other => other.slug !== product.slug &&
+      other.collection === product.collection && other.blank === product.blank && other.typeLabel === product.typeLabel);
+    const swatches = [...page.matchAll(/<a class="color-option" href="\/shop\/([^/]+)\/"/g)].map(match => match[1]);
+    assert.deepEqual(swatches.sort(), peers.map(peer => peer.slug).sort(), product.slug);
+    const linked = schema.hasVariant.filter(variant => !variant.offers);
+    assert.deepEqual(linked.map(v => v.url).sort(), peers.flatMap(peer => peer.variants.map(v =>
+      `${origin}/shop/${peer.slug}/?size=${encodeURIComponent(v.size)}`)).sort(), product.slug);
+    assert.equal(schema.variesBy.includes("https://schema.org/color"), peers.length > 0, product.slug);
+    assert.equal(local.length, product.variants.length, product.slug);
+    for (const variant of local) {
+      assert.equal(variant.material, product.composition, product.slug);
+
       assert.equal(variant.description, product.description, `${product.slug}: ${variant.size}`);
     }
   }

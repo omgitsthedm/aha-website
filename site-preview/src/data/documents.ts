@@ -29,8 +29,8 @@ export const documents = [
     "metaTitle": "Shipping and order help",
     "eyebrow": "Shipping",
     "title": "Made for your order.",
-    "description": "Free domestic shipping on After Hours Agenda orders. Each piece is made to order, with production usually taking about a week before shipping.",
-    "lead": "Domestic shipping is free. Each piece is made and prepared for your order.",
+    "description": "Shipping is free in the United States. Check international destinations, shipping rates, import fees and how long made-to-order clothing takes to arrive.",
+    "lead": "Each piece is made for your order. Shipping is free within the United States.",
     "sections": [
       [
         "Production and delivery",

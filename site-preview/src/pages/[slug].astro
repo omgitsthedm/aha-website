@@ -26,7 +26,7 @@ const piece = products.find(product => product.slug === 'yikes-cropped-hoodie')!
   <div class:list={["shell", { "support-layout": visual }]}><article class:list={["reading", { "shell": !visual }]}>
     {document.sections.map(([title, body]) => (
       <section>
-        <h2>{title}</h2>
+        <h2 id={document.slug === "shipping" && title === "International destinations" ? "destinations" : undefined}>{title}</h2>
         <p>{body}</p>
       </section>
     ))}

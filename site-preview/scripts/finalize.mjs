@@ -13,8 +13,7 @@ const origin =
   process.env.PUBLIC_SITE_URL ||
   client.site.previewOrigin;
 const products = JSON.parse(await readFile(new URL("../src/data/products.json", import.meta.url), "utf8"));
-// The date of the commit being built: the same on every machine, so sitemap dates,
-// llms.txt and release.json stay current without making builds differ.
+// The build commit dates the release record. It does not date each page's content.
 const builtOn = execFileSync("git", ["log", "-1", "--format=%cs"], { encoding: "utf8" }).trim();
 const builtOnWords = new Date(`${builtOn}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 // Products off sale (src/data/off-sale.json) aren't listed as current.
@@ -63,7 +62,7 @@ await writeFile(
 );
 await writeFile(
   new URL("sitemap.xml", dist),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map((path) => `<url><loc>${origin}${path}</loc><lastmod>${builtOn}</lastmod></url>`).join("")}</urlset>\n`,
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map((path) => `<url><loc>${origin}${path}</loc></url>`).join("")}</urlset>\n`,
 );
 await writeFile(
   new URL("llms.txt", dist),
