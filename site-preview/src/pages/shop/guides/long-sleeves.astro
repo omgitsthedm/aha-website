@@ -10,7 +10,10 @@ const offered = pieces.filter(product => !isOffSale(product.slug));
 const mediumComparison = ['Insomniac Long Sleeve', 'Insomniac Pocket Long Sleeve'].flatMap(title => {
   const product = offered.find(piece => piece.title === title);
   const measurement = product?.sizeGuide.find(row => row.size === 'M');
-  return product && measurement ? [{ title, fit: product.fit, measurement }] : [];
+  if (!product || !measurement || !('chestWidth' in measurement) || !('bodyLength' in measurement)) return [];
+  const { chestWidth, bodyLength } = measurement;
+  if (typeof chestWidth !== 'number' || typeof bodyLength !== 'number') return [];
+  return [{ title, fit: product.fit, measurement: { chestWidth, bodyLength } }];
 });
 const image = offered[0]?.gallery[0];
 const title = 'Graphic long sleeves';
