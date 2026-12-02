@@ -28,6 +28,9 @@ const piece = products.find(product => product.slug === 'yikes-cropped-hoodie')!
       <section>
         <h2 id={document.slug === "shipping" && title === "International destinations" ? "destinations" : undefined}>{title}</h2>
         <p>{body}</p>
+        {document.slug === "privacy" && title === "Analytics and marketing choices" && (
+          <p>Read <a href="https://business.safety.google/privacy/">how Google processes personal information</a>, including cookies, identifiers, and IP addresses.</p>
+        )}
       </section>
     ))}
     <div class="actions">
