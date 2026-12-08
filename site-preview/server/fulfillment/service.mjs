@@ -308,7 +308,21 @@ export function createFulfillmentService({ repository, square, apliiq, confirmPa
       // Do not create a hold or alter an existing audited ignored record.
       return { outcome: "ignored", code: "non_shipping_receipt" };
     }
+    // An explicitly resolved failed checkout stays closed on old webhook
+    // replays. A new payment or changed financial evidence still takes the
+    // normal path; this never suppresses a refund or dispute.
+    if (payment.status === "FAILED" && payment.id === paymentId && payment.order_id === order.id
+      && payment.location_id === config.locationId && order.location_id === config.locationId
+      && !(payment.refunded_money?.amount > 0) && !payment.refund_ids?.length
+      && await repository.canIgnoreResolvedFailedCheckout?.({ squareOrderId: order.id,
+        squarePaymentId: payment.id, amount: payment.amount_money?.amount ?? -1,
+        currency: payment.amount_money?.currency ?? "" })) {
+      return { outcome: "ignored", code: "resolved_failed_checkout" };
+    }
     const existing = await repository.getOrder(order.id);
+    if (existing?.state === "ignored" && existing.provider_status === "resolved_failed_checkout") {
+      return hold(order.id, "resolved_checkout_changed", { squarePaymentId: payment.id });
+    }
     if (existing?.state === "shipped" && payment.status === "COMPLETED" && !(payment.refunded_money?.amount > 0) && !payment.refund_ids?.length && !["CANCELED", "CANCELLED"].includes(order.state)) return {outcome:"already_known",state:"shipped"};
     let validated;
     try {
@@ -460,6 +474,9 @@ export function createFulfillmentService({ repository, square, apliiq, confirmPa
     const squareOrderId = record.square_order_id;
     const providerState = String(providerOrder.Status ?? "").trim().toLowerCase();
     await observeProvider(record, providerOrder);
+    // A stale supplier update cannot undo confirmed delivery or resend mail.
+    // Financial reconciliation remains independent of supplier progress.
+    if (record.state === "shipped" && record.delivered_at) return { outcome: "already_known", state: "delivered" };
     if (TERMINAL_PROVIDER_STATES.has(providerState)) {
       await repository.setProviderState({ squareOrderId, providerStatus: providerState, state: "attention" });
       return { outcome: "attention" };

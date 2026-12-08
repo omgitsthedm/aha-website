@@ -115,6 +115,30 @@ export function createNetlifyRepository(db) {
       `;
       return rows[0]?.can_ignore === true;
     },
+    async canIgnoreResolvedFailedCheckout({ squareOrderId, squarePaymentId, amount, currency }) {
+      const [row] = await db.sql`
+        SELECT EXISTS(SELECT 1 FROM aha_fulfillment_orders f
+          JOIN aha_checkout_sessions s ON s.square_order_id=f.square_order_id
+          JOIN aha_admin_audit a ON a.target=f.square_order_id AND a.action='order.owner_resolved'
+          WHERE f.square_order_id=${squareOrderId} AND f.square_payment_id=${squarePaymentId}
+            AND f.state='ignored' AND f.last_error_code IS NULL AND f.provider_status='resolved_failed_checkout'
+            AND f.apliiq_order_id IS NULL AND f.square_fulfillment_uid IS NULL AND f.payment_created_at IS NULL
+            AND f.attempt_count=0 AND f.claimed_at IS NULL AND f.submitted_items='[]'::jsonb
+            AND f.apliiq_payload='{}'::jsonb AND f.payload_sha256 IS NULL
+            AND f.tracking='[]'::jsonb AND f.shipped_line_quantities='{}'::jsonb
+            AND s.state='failed' AND s.last_error_code='payment_failed' AND s.square_payment_id IS NULL
+            AND s.total_cents=${amount} AND s.currency=${currency}
+            AND a.detail_json->>'reason'='verified_failed_checkout'
+            AND a.detail_json->>'squarePaymentId'=f.square_payment_id
+            AND a.detail_json->>'checkoutId'=s.checkout_id
+            AND NOT EXISTS(SELECT 1 FROM aha_fulfillment_events WHERE square_order_id=f.square_order_id)
+            AND NOT EXISTS(SELECT 1 FROM aha_order_financials p WHERE p.square_order_id=f.square_order_id
+              AND (p.square_payment_id<>f.square_payment_id OR p.payment_state<>'FAILED'
+                OR p.refund_state<>'none' OR p.refunded_cents<>0 OR p.refund_pending_cents<>0
+                OR p.refund_failed OR p.dispute_state<>'none' OR p.cancellation_state<>'none'))
+        ) AS can_ignore`;
+      return row?.can_ignore === true;
+    },
     async getFinancialState(squareOrderId) { return (await db.sql`SELECT * FROM aha_order_financials WHERE square_order_id=${squareOrderId}`)[0]; },
     async getPurchasedItems(squareOrderId) {
       const [checkout] = await db.sql`SELECT cart_json FROM aha_checkout_sessions WHERE square_order_id = ${squareOrderId} AND state = 'completed' LIMIT 1`;

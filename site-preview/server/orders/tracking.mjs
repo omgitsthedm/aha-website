@@ -58,7 +58,7 @@ export async function runTracking({db,env,fetchImpl=fetch,now=()=>Date.now()}) {
   await db.sql`INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items)
     SELECT f.square_order_id,t->>'trackingNumber',t->>'carrier',t->'items'
     FROM aha_fulfillment_orders f CROSS JOIN LATERAL jsonb_array_elements(f.tracking) t
-    WHERE f.state IN ('shipped','shipped_partial','ready_to_ship') AND jsonb_array_length(COALESCE(t->'items','[]'::jsonb))>0
+    WHERE f.delivered_at IS NULL AND f.state IN ('shipped','shipped_partial','ready_to_ship') AND jsonb_array_length(COALESCE(t->'items','[]'::jsonb))>0
       AND t->>'trackingNumber' IS NOT NULL
     ON CONFLICT(square_order_id,tracking_number) DO UPDATE SET items=EXCLUDED.items`;
   const unfinished=await db.sql`SELECT f.square_order_id FROM aha_fulfillment_orders f WHERE f.state='shipped'
@@ -70,7 +70,9 @@ export async function runTracking({db,env,fetchImpl=fetch,now=()=>Date.now()}) {
   if(env.get('AHA_TRACKING_ENABLED')!=='true' || !key) return {configured:false,processed:0};
   const deadline=now()+20000;let processed=0;
   const rows=await db.sql`WITH due AS (SELECT square_order_id,tracking_number FROM aha_shipment_tracking
-    WHERE delivered_at IS NULL AND next_attempt_at<=now() ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 4)
+    WHERE delivered_at IS NULL AND next_attempt_at<=now()
+      AND EXISTS(SELECT 1 FROM aha_fulfillment_orders f WHERE f.square_order_id=aha_shipment_tracking.square_order_id AND f.delivered_at IS NULL)
+      ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 4)
     UPDATE aha_shipment_tracking t SET next_attempt_at=now()+interval '5 minutes' FROM due
     WHERE t.square_order_id=due.square_order_id AND t.tracking_number=due.tracking_number RETURNING t.*`;
   for(const row of rows) {

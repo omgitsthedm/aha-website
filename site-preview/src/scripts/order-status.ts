@@ -28,7 +28,7 @@ async function load() {
   else if (view.stage === "partial") note.textContent = "Part of your order has shipped. The remaining pieces are still being prepared.";
   else if (view.stage === "refunded") note.textContent = "Your payment has been refunded. Your bank determines when it appears on your statement.";
   else if (view.stage === "cancelled") note.textContent = "Your order has been cancelled. Contact us if you need help with its payment status.";
-  else if (view.stage === "delivered") note.textContent = "The carrier reports that your order was delivered. If anything is missing, use the request form below.";
+  else if (view.stage === "delivered") note.textContent = "Your order has arrived. If anything is missing, use the request form below.";
   else if (view.stage === "ready") note.textContent = "Your pieces are being checked and packed. Tracking will appear when they ship.";
   else if (view.stage !== "shipped" && paid) { const { shipsBy, latest } = arrivalWindow(paid); note.textContent = `Estimated to ship by ${formatDay(shipsBy)} and arrive in the U.S. by ${formatDay(latest)}.`; }
   else if (view.stage === "shipped") note.textContent = "Your order has shipped. Carrier scans can take a day to appear.";
