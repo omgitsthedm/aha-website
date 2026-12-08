@@ -188,3 +188,20 @@ test('inactive optional carrier tracking does not create false outage alerts',as
   const active={get:key=>key==='AHA_TRACKING_ENABLED'?'true':env.get(key)};
   assert.ok(codes(await commerceHealth({db,env:active})).includes('carrier_tracking_needs_attention'));
 });
+
+
+test('confirmed receipt clears obsolete carrier alerts while preserving scans and real pending parcels',async t=>{
+  const {db,pg}=await database(t);
+  const active={get:key=>key==='AHA_TRACKING_ENABLED'?'true':env.get(key)};
+  await pg.query("INSERT INTO aha_fulfillment_orders(square_order_id,state) VALUES('RECEIVED','shipped'),('PENDING','shipped')");
+  await pg.query(`INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items,next_attempt_at,last_error_code)
+    VALUES('RECEIVED','old-label','UPS','[]',now()-interval '1 day','tracking_request_failed')`);
+  assert.equal((await commerceHealth({db,env:active})).problems.find(p=>p.code==='carrier_tracking_needs_attention').count,1);
+  const evidence=(await pg.query("SELECT * FROM aha_shipment_tracking WHERE square_order_id='RECEIVED'")).rows;
+  await pg.query("UPDATE aha_fulfillment_orders SET delivered_at=now() WHERE square_order_id='RECEIVED'");
+  assert.ok(!codes(await commerceHealth({db,env:active})).includes('carrier_tracking_needs_attention'));
+  assert.deepEqual((await pg.query("SELECT * FROM aha_shipment_tracking WHERE square_order_id='RECEIVED'")).rows,evidence);
+  await pg.query(`INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items,next_attempt_at)
+    VALUES('PENDING','real-pending','UPS','[]',now()-interval '1 day')`);
+  assert.equal((await commerceHealth({db,env:active})).problems.find(p=>p.code==='carrier_tracking_needs_attention').count,1);
+});
