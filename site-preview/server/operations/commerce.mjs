@@ -56,7 +56,10 @@ export async function commerceHealth({ db, env, now = () => new Date(), checkMon
   const [supportMail] = await db.sql`SELECT count(*)::int AS count FROM aha_order_notifications WHERE kind='support_request' AND state<>'sent' AND created_at<now()-interval '15 minutes'`;
   if(supportMail?.count) problems.push(problem("support_notification_overdue",supportMail.count));
   if(env.get('AHA_TRACKING_ENABLED')==='true') {
-    const [tracking]=await db.sql`SELECT count(*) FILTER(WHERE delivered_at IS NULL AND (last_error_code IS NOT NULL OR checked_at<now()-interval '3 hours' OR (checked_at IS NULL AND next_attempt_at<now()-interval '30 minutes')))::int AS pending FROM aha_shipment_tracking`;
+    const [tracking]=await db.sql`SELECT count(*) FILTER(WHERE t.delivered_at IS NULL AND f.delivered_at IS NULL
+      AND (t.last_error_code IS NOT NULL OR t.checked_at<now()-interval '3 hours'
+        OR (t.checked_at IS NULL AND t.next_attempt_at<now()-interval '30 minutes')))::int AS pending
+      FROM aha_shipment_tracking t JOIN aha_fulfillment_orders f USING(square_order_id)`;
     if(tracking?.pending) problems.push(problem('carrier_tracking_needs_attention',tracking.pending));
   }
   const [progress]=await db.sql`SELECT count(*)::int AS count FROM aha_order_notifications WHERE kind='order_progress' AND state<>'sent' AND created_at<now()-interval '30 minutes'`;
