@@ -1,0 +1,51 @@
+# Static copy of app/robots.ts canonical-host rules.
+# A stale preview-generated robots.txt survived in the publish bucket
+# after app/robots.ts became the source of truth, so this file makes
+# the intended rules explicit and wins over the dynamic route.
+# Keep the denied list and Sitemap line in sync with app/robots.ts.
+User-agent: *
+Allow: /
+
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: AhrefsBot
+Disallow: /
+
+User-agent: SemrushBot
+Disallow: /
+
+User-agent: MJ12bot
+Disallow: /
+
+User-agent: DotBot
+Disallow: /
+
+User-agent: BLEXBot
+Disallow: /
+
+User-agent: PetalBot
+Disallow: /
+
+User-agent: DataForSeoBot
+Disallow: /
+
+Sitemap: https://afterhoursagenda.com/sitemap.xml
