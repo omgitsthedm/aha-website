@@ -1,110 +1,50 @@
 # After Hours Agenda source of truth
 
-Last verified: September 28, 2026 from local Git, GitHub, Netlify deployment metadata, production-context build, and live primary plus immutable artifact checks. Provider catalog data was not changed.
+## Website contract — October 20, 2026
 
-This file contains the current routing and operational contract. Detailed design, commerce, legal, and historical evidence remains available on demand under `docs/` and in Git history.
+- The active Astro storefront and exact Netlify identity below remain authoritative. The approved website direction is Paper, Ink and Rose with photography-led layouts, the headline “GET COMFORTABLE MAKING AN IMPRESSION.” and “Shop it all”. `docs/AHA-DESIGN-SYSTEM.md` and the copy/iconography rules in `AGENTS.md` carry the current contract.
+- The committed catalog source contains 45 on-sale garment/color products and 215 on-sale size variants; one retired product remains hidden for account history and restore controls. This is source inventory, not a fresh claim about channel approvals.
+- Current campaign photographs are registered in `site-preview/src/data/photography.json`. They replace editorial views only; garment-only galleries and provider/checkout data remain intact. Supplied AI metadata is retained in responsive WebP/AVIF display exports.
+- Garment-only images use the reviewed white-background exports under `/images/white-2026-10/`, with AVIF display sources and WebP fallback. Original garment pixels and supplied source metadata are preserved; full fabric close-ups stay intact. The lookbook headline is “Out & About It.”
+- Link-preview cards are committed 1200×630 JPEGs under `/brand/share-fw26-20261020/`, mapped in `site-preview/src/data/social-cards.json`: 45 current product cards, 11 design cards and four editorial/shop cards. Content-hashed image URLs change when a card changes; runtime and static product metadata must agree.
+- Verify deployment from the exact site's current published deploy, GitHub `main` and `/release.json`. Older snapshots below are dated evidence and do not establish current channel or purchase status.
 
-## Canonical source and production map
+## Historical verification snapshot — October 18, 2026
 
-- **Project**: After Hours Agenda production storefront
-- **Canonical local checkout**: `/Users/davidmarsh/Desktop/LiFi NYC/Clients/After Hours Agenda/05 Store and Website/Website Code`
-- **GitHub repository**: `https://github.com/omgitsthedm/aha-website`
-- **Canonical and production branch**: `main`
-- **Netlify project**: `afterhoursagenda`
-- **Netlify site ID**: `275b4115-16bf-42fb-9b36-6bce9bb93608`
-- **Primary domain**: `https://afterhoursagenda.com`
-- **Default Netlify domain**: `https://afterhoursagenda.netlify.app`
-- **www behavior when operational**: `https://www.afterhoursagenda.com` is configured to return Netlify HTTP 301 to the primary domain
-- **Build**: `npm run build`
-- **Publish directory**: `.next`
-- **Deployment path**: GitHub continuous deployment from `main`
-- **Non-Git production deploys**: blocked in current Netlify site metadata
+- Production is sourced from `omgitsthedm/aha-website` `main`. Read `/release.json` and the exact site's published deploy for its current commit and artifact digest rather than relying on a commit copied into a document.
+- The exact production Netlify site is `275b4115-16bf-42fb-9b36-6bce9bb93608`, primary host `https://afterhoursagenda.com`. The active application is `site-preview/` (Astro); the root Next.js application is preserved historical source.
+- Live publication is established only by the exact site’s published deploy, matching `https://afterhoursagenda.com/release.json`, and the corresponding GitHub source. Dated commits, PRs, branch names, build output, and this record are not live proof.
+- The catalog has 15 sellable products and 102 variants. Two real customer orders were confirmed processed. This fact does not authorize paid test orders, samples, advertising spend, fulfillment changes, or customer messages.
+- Google Merchant Center `5621180824` reports all 102 website-feed items approved. Meta catalog `4574410252846551` is active, Facebook/Instagram-visible, and has 102 taggable items.
+- GA4 property `546226118` and Meta dataset `1815233516346046` have each observed two paid purchases. Events must continue to exclude direct customer data.
+- The pre-release production database check confirmed `20261016140000_email_signups` and `20261018075000_fulfillment_monitor_repair` applied, with no missing-on-disk or out-of-order migrations. The additive `20261018120000_marketing_purchase_outbox` must be checked in the published release's database status. Migration status does not prove a live sign-up submission was tested.
 
-The retired iCloud backup family is not an active source and must remain untouched. A visible compatibility path is valid only when `pwd -P` resolves to the canonical physical checkout above.
+## Operating facts
 
-## Current release state
+- After Hours Agenda is the sole customer-facing identity. Preserve its current visual system and warm, plain customer copy. Do not add TikTok or another business identity.
+- `site-preview/` owns the active storefront, catalog, embedded Square checkout, scoped Netlify Functions, and current validation. Root Next.js commerce/provider code remains preserved and inactive.
+- Catalog changes use the catalog engine and ledger. Preserve exact Square-to-Apliiq mappings, fulfillment allow lists, private label `SB-3-161622`, signed callbacks, durable checkout sessions, and the hold before paid orders route to Apliiq.
+- Product images are garment-only; campaign images are separate. Campaign imagery remains torso-only, face-free, and subject to the brief’s text restrictions. Collection films retain their Pexels/AI disclosure and accessibility safeguards. The Fall 2026 advert is not publishable because its source footage/music are not cleared.
+- Tracking is default-on for new visitors with footer opt-outs; Global Privacy Control disables Meta marketing. Never send names, email addresses, shipping addresses, payment details, or other direct customer data as tracking data.
+- No paid test purchase, sample, ad spend, customer send, newsletter send, or new subscription is authorized unless a later user instruction explicitly scopes it. Handle secrets only in private approved settings; never commit or expose them.
+- The site carries each thing once: the manifesto is part of The story (`/about/#manifesto`, with `/manifesto/` redirecting there permanently), FAQ answers are short and link to the page that owns each topic, each page has one email sign-up form (Home’s band, `/updates/`, or the footer elsewhere except the bag and order pages), the lookbook shows one three-look set per collection, and the header has a single Shop link.
+- Shoppers can save pieces, create an account with a passkey (no password or email), keep their orders in it, and review pieces from shipped orders. Reviews appear only after the owner approves them in Admin → Reviews. Drops listed in `site-preview/src/data/drops.json` open early to signed-in account holders, which the checkout server enforces. No drop is scheduled yet.
+- Server purchase reporting is configured. A Codex session set `AHA_GA_MEASUREMENT_PROTOCOL_SECRET` and `AHA_META_CAPI_ACCESS_TOKEN` as production function secrets on October 19 at 00:20 UTC and rebuilt (deploy `6ad56275c3186e2668919850`) so the functions would load them.
+- Bag-reminder and review-request emails are approved (October 19, 2026). Each carries the Peoria, Arizona postal address and a one-click unsubscribe; details are in `AGENTS.md`. Free returns stay.
+- Changes remain preview-first. Node `24.21.0` checks, relevant tests, audit, build, and local visual review precede an authorized hosted preview or release.
 
-- **Merged source**: main is b97318b4a045117dc8152f03d5b7ab815398b39d (September 28). It defaults automations off, removes the three recurring function schedules, and serves the contact-first acquisition surface with the catalog and checkout closed.
-- **Current host artifact**: Netlify production deploy 6aba292b6d8fce4fd286d276 is live from main b97318b4a045117dc8152f03d5b7ab815398b39d. Both the primary domain and immutable artifact returned HTTP 200; the live functions schedule inventory is empty.
-- **Build gate**: the production-context Netlify build completed with the Next adapter and function bundle. Separately, the prior catalog-read attempt reached only Square's read-only catalog search endpoint and received HTTP 401 while the required configuration name was present. The actual Square catalog and all provider data remain unchanged; preview catalog output is not a valid substitute for commerce.
-- **Release receipt**: primary https://afterhoursagenda.com and immutable https://6aba292b6d8fce4fd286d276--afterhoursagenda.netlify.app both returned HTTP 200. release.json reported the exact production main commit. Primary home SHA-256 is 98193e1e30c4275dc5a6b656f409d12feaf5ddd3b9488e618c361585fe12f34e. Both Google verification files returned 200; sitemap returned 200 and excludes closed product routes. Restore Square catalog-read authorization before any separately authorized reopening of catalog or checkout.
+## Marketing pipeline and remaining account steps
 
-## APLIIQ capsule — source contract while release is paused
+- The marketing pipeline adds channel attribution to the existing feeds, retains attribution through checkout, and prepares consent-aware Google/Meta purchase delivery using the same store IDs and Square order IDs as the browser. Missing credentials leave server delivery disabled; earlier purchases are not backfilled. Footer privacy choices narrow pending delivery, including retries and concurrent payment requests. An unavailable optional analytics write never blocks payment and suppresses after-payment tracking for that response.
+- Production-mode validation passed 217 automated checks and 27 focused checkout/privacy browser checks; the full preview storefront suite passed 56 browser checks, and the production product-flow checks passed on desktop, mobile, and narrow layouts. Browser test requests are locally stubbed or blocked. Lighthouse blocks analytics collection while retaining the real SDK loading cost and performance budgets. These checks do not create real purchases, customer messages, or analytics visits.
+- Server purchase delivery uses `AHA_GA_MEASUREMENT_PROTOCOL_SECRET` and `AHA_META_CAPI_ACCESS_TOKEN` in private production function settings; both were set on October 19, 2026. Public measurement/dataset IDs come from `site-preview/client.config.json`. No secret values are in this repository.
+- Historical campaign plans were retired during the owner-requested cleanup. They are not a fresh production checklist or evidence that additional imagery was completed. The next creative review is the original 2012 brand material with David, tracked in the pinned Current Work note.
+- PR #131 (the October 17 site consolidation) is a separate change and is not release, approval, or completion evidence for the marketing pipeline.
+- Google Ads account `9271187939` ("Square Google Ads - After Hours Agenda") showed **Active** with no campaigns when checked on October 19, 2026. The GA4-to-Ads link is **completed** (linked October 18, personalized advertising disabled). No ads or spending were started. The one open Ads security suggestion ("Review your allowed email domains") is optional and left to the owner.
+- The ChatGPT merchant application was submitted on October 19, 2026 with the owner's approval; OpenAI acknowledged it and puts applicants on a waitlist. When it's approved, the owner adds the four `OPENAI_SFTP_*` GitHub secrets.
+- Private label `SB-3-161622` is Apliiq's on-demand satin label ("$2.5 available on demand … no minimums", per Apliiq's product page): it's printed per order. The API's "0 remaining" is the prepaid-batch count and doesn't block orders.
 
-- **Live storefront contract**: brand home, lookbook, contact, and newsletter acquisition remain available. Shop, product, bag, and checkout surfaces remain closed and direct visitors to truthful updates and support; no product, payment, order, or fulfillment path is live.
-- **APLIIQ designs carry the artwork.** Each product is a real APLIIQ design created through the documented Design API with the print file attached (`POST /Artwork` then `POST /Design`; SKUs end in `A1`, never `A0`). Design ids, artwork ids and per-size APQ SKUs are recorded in `data/apliiq-capsule-designs.json`; the sellable registry is `data/apliiq-map.json`; the product spec is `data/apliiq-capsule.json`. The dry-run-first final path is `npm run publish:apliiq -- --slug <slug> [--apply]`: apply creates or skips the selected design, revalidates A1 SKUs, maps only that product, creates or resumes Square, and verifies local route/feed eligibility. New or redesigned variants require explicit dated mapping and sample approvals plus the exact post-design SHA-256 production fingerprint in the capsule spec; it binds slug, blank/color/location, design/artwork, service/note, private label, size guide, and all sorted size/APQ SKUs. Source preflight may prepare the design, but map/Square/manifest/site/feed activation remains blocked until that fingerprint is approved. Existing mapped variants preserve committed approvals only while their audited design/SKU/artwork/service/note/private-label/size-guide identity remains unchanged.
-- **Square catalog record**: one active REGULAR item per historical capsule product, with mapped APQ SKU, images, and authored product story, remains provider-side reference data. It is not evidence of a live storefront while catalog and checkout are closed.
-- **Order path after a separately authorized commerce reopening**: Cart to Square payment to internal order to APLIIQ submission remains a documented future contract only after Square catalog-read authorization is restored and the required production rails are re-verified. It is not the current release contract.
-- **APLIIQ account state**: auto-processing is OFF in the APLIIQ dashboard, so APLIIQ holds each submitted order for their release; the saved fulfillment card is charged at processing. Private label `SB-2-155690` is requested in the production note; the label subscription is not attached to the API designs.
-- **Shipping markets**: US free; the 22 international markets in `INTERNATIONAL_COUNTRIES` at the $25 flat rate. The checkout country select and the APLIIQ country name both derive from `SHIPPING_COUNTRY_NAMES`.
-- **Voice** (`lib/content/brand-copy.ts`): a clothing brand for the dreamers and the doers — good people who work hard, love hard, and celebrate the life they’re building; for the community, for kindness. Warm, plain, generous, confident. Not desperate, not a cliché, not hung up on nightlife or a city (origin claims name no city — `ORIGIN_CLAIM_*` say only "made to order"). Written and shot for women first — she is the buyer, for herself and for the people she loves; men appear as the gift, never the hero. Headlines, product names and pull-quotes are large Poppins Black uppercase (`.editorial-title`, the brand kit's display voice; emphasis is rose, never italic); body Poppins ≥16px; JetBrains Mono ≥12px for metadata. Nothing on the site is set smaller than 12px. Rose is the one accent — buttons and a single emphasis per screen. Imagery sits in `.frame` (hairline, no fold, no shadow).
-- **Editorial imagery** (home hero, story, category tiles, lookbook, signature, archive) is registered in `data/brand-imagery.json`; each slot carries `placeholder` and `source`. Today the rooftop and subway frames are AI-generated placeholders, the Black Sheep on-model pair is a print-provider render of the previous run, and the archive strip is real 2012–2014 brand material. Product imagery lives in Square. `docs/content-swap-guide.md` is the launch swap procedure; `scripts/square-capsule.mjs`, `scripts/apliiq-capsule.ts` and `scripts/imagery/*` are the tools.
-- **Storefront navigation while commerce is closed**: the wordmark, editorial home, lookbook, about, contact, and newsletter paths remain available. Shop, Search, Bag, product links, and product imagery are absent; shop and direct bag paths render the support-and-updates surface. The historical open-store navigation and category behavior remain source reference only.
-- **Legacy catalog** stays dark and unsellable, enforced per provider. Retired product, product-media, Printful-art and campaign URLs return `404`.
-- Read the deployed commit from `https://afterhoursagenda.com/release.json`; compare it with `git rev-parse origin/main` before declaring drift.
 
-## Runtime ownership
+## November 7 commerce reliability candidate
 
-- **Storefront**: Next.js 16.3.6 App Router, React 19.2.8, and TypeScript on Netlify
-- **Analytics**: Google Analytics property 546226118 remains in David Marsh account 45212792; no move is planned in this release.
-- **Payments and transaction records**: Square
-- **Fulfillment and shipping lifecycle**: the provider-neutral repository dispatcher; APLIIQ is the live provider for the capsule, while Printful records and routing remain available for historical paid orders only
-- **Operational records**: Netlify Database
-- **Transactional email**: the existing Resend outbox and templates
-- **Product presentation and provider mappings**: this repository plus verified provider data; no APLIIQ variant is sellable without a committed approved mapping (real `A1` APQ SKU, verified landed cost) and an active Square variation
-
-Never infer price, inventory, product availability, order state, or provider status from an old handoff. Read the current code and authorized provider state for the task.
-
-## Production safety
-
-- Never inspect or commit `.env*` or secret values
-- Never fabricate a payment, order, customer, refund, fulfillment, shipment, provider event, email, or production form submission
-- Keep Square, APLIIQ, and Printful tokens server-side
-- Require verified payment before production fulfillment
-- Keep preview, branch, local, and continuous integration contexts non-transactional
-- Require all five APLIIQ submission rails: Netlify production context, Square production, automatic fulfillment mode, explicit APLIIQ create-order permission, and APLIIQ live mode
-- Never automatically resubmit an APLIIQ request after a timeout, acceptance without a provider order ID, or any other ambiguous outcome; route it to manual review
-- Do not register the APLIIQ product callbacks until their URL-token behavior has been proven in a controlled provider test; the fulfillment callback should be registered in the APLIIQ dashboard so tracking pushes instead of polls
-- Preserve exact-site verification because this property previously experienced a wrong-site deployment
-- Require clear scoped authorization for product, commerce, provider, database, Domain Name System (DNS), Netlify, email, analytics, or live-system changes
-
-The first genuine customer order remains an operational observation path unless current protected operations evidence proves it complete. Agents must not manufacture that proof.
-
-## Verification rails
-
-```bash
-npm run verify:netlify-site
-LIVE_URL=https://afterhoursagenda.com/ npm run verify:netlify-live
-npm run verify:commerce-readiness:netlify
-```
-
-`verify:commerce-readiness:netlify` checks required variable names without printing protected values. For code changes, add proportional local checks from `npm run lint`, `npm run typecheck`, `npm test`, `npm run validate:all`, and `npm run build`.
-
-Do not use a real checkout as verification. When public live requests encounter Netlify's managed challenge, distinguish infrastructure behavior from a confirmed storefront failure.
-
-## Deployment and documentation changes
-
-A squash merge to `main` can trigger production. Active GitHub ruleset `20717491` requires a pull request, nine current checks, one approval, resolved threads, linear history, and squash-only merges. It blocks direct pushes, force-pushes, and deletion. The owner bypass works only through a pull request; it does not permit direct pushes.
-
-The [Netlify deploy management documentation](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/#skip-a-deploy) confirms that `[skip netlify]` can appear anywhere in the most recent commit message. The marker applies to all commits in that push. The next commit without a skip marker can deploy the accumulated source tree, including skipped documentation.
-
-Use the skip marker only when the diff cannot change the built storefront or runtime. After a skipped push, prove the production deploy ID, source commit, domains, and live fingerprint remain unchanged.
-
-## Current dependency baseline
-
-The August 11 release migrated the storefront to Next.js 16.3.0 and React 19.2.8. This removed the inherited Sharp advisory. The full and production-only npm audits both reported zero known vulnerabilities during this verification. Keep Dependabot, dependency review, pinned workflow actions, and the npm-audit gate active. Future major migrations still require full local, preview, and production verification. Do not use `npm audit fix --force` as a release shortcut.
-
-## Task-specific references
-
-- **Documentation map**: `docs/README.md`
-- **Brand and design**: `docs/AHA-DESIGN-SYSTEM.md`, `.impeccable.md`
-- **Commerce architecture**: `docs/commerce-operations.md`
-- **Product factory**: `docs/product-factory.md`
-- **Database changes**: `db/README.md`
-- **Historical evidence**: `docs/archive/2026-08-10-house-cleaning/`, opened only when a task names it
-
-Archived documents can describe retired phases, routes, products, branches, deploys, operations, and visual directions. They do not override this file or current external evidence.
-
-## Maintenance rule
-
-Keep this file concise. Update it only for durable, verified routing, production, safety, or operational facts. Do not append session history. Git history and the central LiFi fleet manifest preserve housekeeping and recovery evidence.
+Owner authorized the complete reliability plan and production release. The active change extends checkout recovery, durable provider events, financial reconciliation, protected owner actions, support cases, truthful shipment states and independent outage alerts. Operational details and the isolated restore evidence are recorded in `docs/commerce-operations.md`. Local checks and a merged branch alone do not establish deployment; closeout must verify the exact site's current published commit, release artifact, migration and scheduled workers. Real paid checkout remains the owner's action after the release.

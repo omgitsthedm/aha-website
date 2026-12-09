@@ -1,0 +1,16 @@
+node_modules
+dist/
+.astro/
+.netlify/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+tools/catalog/logs/
+catalog/plans/
+catalog/staging/
+tools/images/out/
+
+# Rebuilt, byte-identical editorial copies with content-hash filenames.
+public/images/immutable/

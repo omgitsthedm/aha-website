@@ -1,0 +1,83 @@
+---
+import Site from '../../../layouts/Site.astro';
+import ProductCard from '../../../components/ProductCard.astro';
+import products from '../../../data/products.json';
+import { garmentGroup } from '../../../../server/catalog/garments.mjs';
+import { isOffSale } from '../../../../server/catalog/off-sale.mjs';
+
+const pieces = products.filter(product => garmentGroup(product.typeLabel) === 'long-sleeves');
+const offered = pieces.filter(product => !isOffSale(product.slug));
+const mediumComparison = ['Insomniac Long Sleeve', 'Insomniac Pocket Long Sleeve'].flatMap(title => {
+  const product = offered.find(piece => piece.title === title);
+  const measurement = product?.sizeGuide.find(row => row.size === 'M');
+  if (!product || !measurement || !('chestWidth' in measurement) || !('bodyLength' in measurement)) return [];
+  const { chestWidth, bodyLength } = measurement;
+  if (typeof chestWidth !== 'number' || typeof bodyLength !== 'number') return [];
+  return [{ title, fit: product.fit, measurement: { chestWidth, bodyLength } }];
+});
+const image = offered[0]?.gallery[0];
+const title = 'Graphic long sleeves';
+const description = 'Compare graphic long-sleeve shirts by cotton content, fabric weight, fit and color. See the front and back of each print and check the measurements for your size.';
+const origin = Astro.site!.origin;
+const page = new URL(Astro.url.pathname, origin).href;
+const listing = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  '@id': page,
+  url: page,
+  name: title,
+  description,
+  mainEntity: {
+    '@type': 'ItemList',
+    numberOfItems: offered.length,
+    itemListElement: offered.map((product, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: `${product.title} — ${product.color}`,
+      url: new URL(`/shop/${product.slug}/`, origin).href,
+    })),
+  },
+};
+---
+<Site title={title} description={description} noindex={!offered.length}
+  image={image?.feedImage} imageAlt={image?.alt} imageWidth={image?.width} imageHeight={image?.height}>
+  <header class="shell page-head sleeve-intro">
+    <a class="text-link" href="/shop/">All clothing</a>
+    <h1>{title}</h1>
+    <p class="lede">The 4.3 oz shirts use lighter jersey. The 6.1 oz shirts have more weight. Check the fabric under each color and compare a shirt you own with the garment measurements.</p>
+    {mediumComparison.length === 2 &&
+      <table class="sleeve-measurements">
+        <caption>How the two Insomniac cuts measure in a medium</caption>
+        <thead><tr><th scope="col">Garment</th><th scope="col">Chest, laid flat</th><th scope="col">Body length</th></tr></thead>
+        <tbody>{mediumComparison.map(({ title, fit, measurement }) => (
+          <tr><th scope="row">{title}<small>{fit} fit</small></th><td>{measurement.chestWidth} in</td><td>{measurement.bodyLength} in</td></tr>
+        ))}</tbody>
+      </table>
+    }
+  </header>
+  <section id="pieces" class="shell sleeve-pieces" aria-label="Compare long-sleeve shirts">
+    <div class="product-grid">
+      {pieces.map(product => (
+        <ProductCard product={product}>
+          <p class="fabric-note">{product.weightOz} oz · {product.fit} fit<br />{product.composition}</p>
+        </ProductCard>
+      ))}
+    </div>
+    <p data-collection-empty hidden={offered.length > 0}>These pieces are currently off sale.</p>
+    <a class="text-link shop-link" href="/shop/?type=long-sleeves">Browse the shop by size or color</a>
+  </section>
+  <script type="application/ld+json" set:html={JSON.stringify(listing).replace(/</g, '\\u003c')} />
+</Site>
+<script src="../../../scripts/retired-cards.ts"></script>
+<style>
+  .sleeve-intro { padding-block: clamp(1.5rem, 4vw, 3.5rem) 2rem; }
+  .sleeve-intro h1 { margin-block: .35em .2em; text-wrap: balance; }
+  .sleeve-intro .lede { max-width: 57ch; text-wrap: pretty; }
+  .sleeve-measurements { border-collapse: collapse; width: min(100%, 40rem); margin-top: 1.5rem; font-variant-numeric: tabular-nums; }
+  .sleeve-measurements caption { font-weight: 700; text-align: left; padding-bottom: .5rem; }
+  .sleeve-measurements th, .sleeve-measurements td { text-align: left; padding: .5rem .65rem .5rem 0; border-bottom: 1px solid var(--line); }
+  .sleeve-measurements small { display: block; font-weight: 400; }
+  .sleeve-pieces { padding-bottom: 4rem; }
+  .fabric-note { border-top: 1px solid var(--line); margin: 0; padding-top: .55rem; line-height: 1.5; }
+  .shop-link { display: inline-block; margin-top: 2rem; padding-block: .65rem; }
+</style>
