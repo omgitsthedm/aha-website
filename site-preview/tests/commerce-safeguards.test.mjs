@@ -1,3 +1,5 @@
+import { monitorWindow, prepareWindow } from "../server/operations/commerce-window.mjs";
+import early, { config as earlyConfig } from "../netlify/functions/commerce-window.mjs";
 import { reliabilitySchema } from "./helpers/reliability-schema.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -204,4 +206,53 @@ test('confirmed receipt clears obsolete carrier alerts while preserving scans an
   await pg.query(`INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items,next_attempt_at)
     VALUES('PENDING','real-pending','UPS','[]',now()-interval '1 day')`);
   assert.equal((await commerceHealth({db,env:active})).problems.find(p=>p.code==='carrier_tracking_needs_attention').count,1);
+});
+
+test("early commerce check records a real healthy sweep, normal tick avoids SQL only for this window", async t => {
+  assert.equal(earlyConfig.schedule, mailSchedule.schedule);
+  assert.equal(await early(null, { site: { id: "other" }, deploy: { context: "production", id: "x" } }), undefined);
+  const { db, pg } = await database(t);
+  // Align with a UTC worker minute just in the past, regardless of the test clock.
+  const base = new Date();
+  base.setUTCMinutes(base.getUTCMinutes() - (base.getUTCMinutes()+8)%15, 0, 0);
+  if (Date.now() - base < 8000) base.setUTCMinutes(base.getUTCMinutes() - 15);
+  const clock = seconds => () => new Date(base.getTime() + seconds * 1000);
+  let record;
+  const store = { setJSON: async (key, data) => { record = { key, data }; },
+    get: async key => record?.key === key ? record.data : null };
+  const opts = { db, env, deployId: "release", store, now: clock(8) };
+  assert.equal(await prepareWindow(opts), false);
+  await pg.query("UPDATE aha_commerce_workers SET last_started_at=$1, last_succeeded_at=$2",
+    [clock(1)().toISOString(), clock(3)().toISOString()]);
+  await pg.query("UPDATE aha_commerce_workers SET last_failed_at=$1 WHERE job='notifications'", [clock(4)().toISOString()]);
+  assert.equal(await prepareWindow(opts), false);
+  await pg.query("UPDATE aha_commerce_workers SET last_failed_at=NULL");
+  assert.equal(await prepareWindow(opts), true);
+  const saved = record.data;
+  assert.equal(saved.report.ok, true);
+  assert.equal((await pg.query("SELECT count(*)::int AS n FROM aha_owner_reports WHERE kind='commerce_health'")).rows[0].n, 1);
+  let opened = 0;
+  const fallback = { env, deployId: "release", now: clock(60), getStore: () => store, getDb: () => { opened++; return db; } };
+  assert.deepEqual(await monitorWindow(fallback), saved.report);
+  assert.equal(opened, 0);
+  for (const change of [
+    { deployId: "another" }, { now: clock(960) }, { now: clock(110) },
+    { getStore: () => { throw Error("unavailable"); } },
+    { getStore: () => ({ get: () => new Promise(() => {}) }) },
+    { getStore: () => ({ get: async () => ({ ...saved, tracking: !saved.tracking }) }) },
+    { getStore: () => ({ get: async () => null }) },
+    { getStore: () => ({ get: async () => ({ ...saved, report: { ...saved.report, checks: {} } }) }) },
+    { getStore: () => ({ get: async () => ({ ...saved, report: { ...saved.report, ok: false } }) }) },
+    { getStore: () => ({ get: async () => ({ ...saved, report: { ...saved.report, checkedAt: clock(70)().toISOString() } }) }) },
+  ]) {
+    const before = opened;
+    await monitorWindow({ ...fallback, ...change });
+    assert.equal(opened, before + 1);
+  }
+  record = null;
+  await paid(pg);
+  assert.equal(await prepareWindow(opts), false);
+  assert.equal(record, null);
+  const issues = codes(await commerceHealth({ db, env }));
+  assert.ok(issues.includes("receipt_missing") && issues.includes("fulfillment_missing"));
 });
