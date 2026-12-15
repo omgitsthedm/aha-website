@@ -53,7 +53,11 @@ function scheduleSdk(kind:'analytics'|'marketing'|'posthog',src:string){
  const afterPaint=()=>window.requestAnimationFrame(()=>window.requestAnimationFrame(run));
  if(document.readyState==='complete')afterPaint();else window.addEventListener('load',afterPaint,{once:true});
 }
-function cleanLocation(marketingAllowed=consent.marketing&&!gpc){const url=new URL(location.pathname,location.origin);url.search=cleanTrackingParameters(marketingAllowed).toString();return url.href;}
+function cleanLocation(marketingAllowed=consent.marketing&&!gpc, google=false) {
+ const url=new URL(location.pathname,location.origin);
+ url.search=cleanTrackingParameters(marketingAllowed,google).toString();
+ return url.href;
+}
 function product(){const node=document.querySelector<HTMLElement>('[data-product-id]');const id=node?.dataset.productId;if(!node||!id)return null;return {item_id:id,item_name:node.dataset.productName,price:Number(node.dataset.productPrice),item_brand:'After Hours Agenda',item_variant:node.dataset.productColor,item_identity_level:'product_group',quantity:1};}
 function events(){return window.__ahaTrackingEvents??=( {ga:[],meta:[]} );}
 function ga(...args:unknown[]){events().ga.push(args);window.gtag?.(...args);}
@@ -146,7 +150,7 @@ function activate(value:Consent){
   ga('consent','default',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
   ga('consent','update',{analytics_storage:'granted'});
   ga('js',new Date());
-  ga('config',banner.dataset.gaId,{page_location:cleanLocation(value.marketing&&!gpc),page_referrer:document.referrer?new URL(document.referrer).origin:'',allow_google_signals:false,allow_ad_personalization_signals:false,send_page_view:true});
+  ga('config',banner.dataset.gaId,{page_location:cleanLocation(value.marketing&&!gpc,true),page_referrer:document.referrer?new URL(document.referrer).origin:'',allow_google_signals:false,allow_ad_personalization_signals:false,send_page_view:true});
   recordProductGroupView();
   // Only an actual selected size emits GA4 view_item. Cart and purchase use the same variation id.
   recordSelectedVariant();
