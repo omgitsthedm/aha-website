@@ -47,19 +47,32 @@ function storedConsent(): Consent {
   return { analytics: true, marketing: !gpcEnabled(), at: Date.now() };
 }
 function safeValue(value: string | null, utm = false) {
-  if (!value || value.length > (utm ? 120 : 180) || value.includes("@") || /(?:https?:|[?&](?:email|token|password)=)/i.test(value)) return undefined;
+  // Both anchored allowlists already enforce length and exclude emails, URLs and query strings.
+  if (!value) return undefined;
   return (utm ? SAFE_UTM_VALUE : SAFE_VALUE).test(value) ? value : undefined;
 }
 function safePath(value: unknown) { return typeof value === "string" && /^\/[a-z0-9/-]{0,199}$/.test(value) ? value : undefined; }
-function cleanParameters(marketingAllowed: boolean, includeMeta = false) {
+function cleanParameters(marketingAllowed: boolean, includeMeta = false, google = false) {
   const search = new URLSearchParams(location.search);
   const result = new URLSearchParams();
   for (const key of UTM_KEYS) { const value = safeValue(search.get(key), true); if (value) result.set(key, value); }
-  if (marketingAllowed) for (const key of ["gclid", "gbraid", "wbraid"] as const) { const value = safeValue(search.get(key)); if (value) result.set(key, value); }
-  if (marketingAllowed && includeMeta) { const value = safeValue(search.get("fbclid")); if (value) result.set("fbclid", value); }
+  if (marketingAllowed) {
+    for (const key of CLICK_KEYS) {
+      if (key === "fbclid" && !includeMeta) continue;
+      const value = safeValue(search.get(key));
+      if (value) result.set(key, value);
+    }
+    // Only the Google Analytics landing URL receives this free-listing click ID.
+    if (google && location.pathname.startsWith("/shop/")) {
+      const ids = search.getAll("srsltid");
+      if (ids.length === 1 && ids[0] && /^[A-Za-z0-9_-]{1,180}$/.test(ids[0])) result.set("srsltid", ids[0]);
+    }
+  }
   return result;
 }
-export function cleanTrackingParameters(marketingAllowed: boolean) { return cleanParameters(marketingAllowed); }
+export function cleanTrackingParameters(marketingAllowed: boolean, google = false) {
+  return cleanParameters(marketingAllowed, false, google);
+}
 function currentAttribution(): StoredAttribution | undefined {
   const search = cleanParameters(true, true);
   const utm = Object.fromEntries(UTM_KEYS.flatMap((key) => {
