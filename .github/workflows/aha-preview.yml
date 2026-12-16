@@ -37,3 +37,10 @@ jobs:
       - name: Verify installed Google Chrome
         run: google-chrome --version
       - run: npm run test:e2e
+      - name: Verify Shopping attribution on a local production build
+        env:
+          AHA_PRODUCTION_BUILD: approved
+          PUBLIC_SITE_URL: https://afterhoursagenda.com
+        run: |
+          npm run build
+          npm run test:e2e -- tests/browser/merchant-id.spec.ts tests/browser/consent.spec.ts
