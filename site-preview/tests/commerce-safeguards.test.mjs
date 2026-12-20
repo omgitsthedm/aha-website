@@ -343,3 +343,27 @@ test("an idle day keeps 96 monitor ticks with 24 full windows, including slow ho
   }
   assert.deepEqual({sweeps,idle},{sweeps:24,idle:72});
 });
+
+test("idle check requires both delivery records, keeps pending and partial shipments awake", async t => {
+  const {db,pg} = await database(t);
+  const now=Date.UTC(2026,11,20,11,7,10);
+  const report={ok:true,checkedAt:new Date(now).toISOString(),problems:[]};
+  const store={get:async()=>null,setJSON:async()=>{}};
+  const check=()=>allowIdle({db,store,deployId:"prod",tracking:false,report,now});
+  await pg.query("INSERT INTO aha_fulfillment_orders(square_order_id,state) VALUES ('old','shipped'),('new','shipped')");
+  await pg.query("INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items) VALUES ('old','a','UPS','[]'),('old','b','UPS','[]')");
+  assert.equal(await check(),false);
+  await pg.query("UPDATE aha_fulfillment_orders SET delivered_at=now() WHERE square_order_id='old'");
+  assert.equal(await check(),false);
+  await pg.query("INSERT INTO aha_order_milestones(square_order_id,stage,rank,evidence) VALUES ('old','delivered',10,'fixture')");
+  assert.equal(await check(),true);
+  await pg.query("INSERT INTO aha_shipment_tracking(square_order_id,tracking_number,carrier,items) VALUES ('new','c','UPS','[]')");
+  assert.equal(await check(),false);
+  await pg.query("UPDATE aha_shipment_tracking SET delivered_at=now() WHERE square_order_id='new'");
+  assert.equal(await check(),false);
+  await pg.query("INSERT INTO aha_order_milestones(square_order_id,stage,rank,evidence) VALUES ('new','delivered',10,'fixture')");
+  assert.equal(await check(),false);
+  await pg.query("UPDATE aha_fulfillment_orders SET delivered_at=now() WHERE square_order_id='new'");
+  assert.equal(await check(),true);
+  assert.equal((await pg.query("SELECT count(*)::int AS n FROM aha_shipment_tracking WHERE delivered_at IS NULL")).rows[0].n,2);
+});

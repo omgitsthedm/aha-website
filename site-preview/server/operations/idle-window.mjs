@@ -51,7 +51,13 @@ export async function allowIdle({db, store, deployId, report, tracking, now = Da
       OR EXISTS(SELECT 1 FROM aha_order_notifications WHERE state <> 'sent')
       OR EXISTS(SELECT 1 FROM aha_fulfillment_square_events WHERE processed_at IS NULL)
       OR EXISTS(SELECT 1 FROM aha_commerce_events WHERE processed_at IS NULL)
-      OR EXISTS(SELECT 1 FROM aha_shipment_tracking WHERE delivered_at IS NULL)
+      -- Older labels may never get a carrier scan. Only a completed
+      -- fulfillment AND its delivered milestone can retire that work.
+      OR EXISTS(SELECT 1 FROM aha_shipment_tracking t WHERE NOT EXISTS (
+        SELECT 1 FROM aha_fulfillment_orders f
+        JOIN aha_order_milestones m ON m.square_order_id=f.square_order_id AND m.stage='delivered'
+        WHERE f.square_order_id=t.square_order_id AND f.state='shipped' AND f.delivered_at IS NOT NULL
+      ))
       OR EXISTS(SELECT 1 FROM aha_order_notifications n WHERE n.kind IN ('order_confirmed','order_shipped','order_progress')
         AND n.sent_at > now() - interval '1 hour' AND n.provider_message_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM aha_email_delivery_events e WHERE e.provider_message_id=n.provider_message_id
