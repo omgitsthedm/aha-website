@@ -11,6 +11,16 @@ const reply = (data, status = 200) => Response.json(data, { status, headers });
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fallback = `We couldn’t confirm receipt. Your message is still here. Try again or email ${CLIENT.client.email}.`;
 
+// Require a listing offer, a publication type and a sales prompt together.
+// Never classify by sender or by a single keyword.
+function isDirectoryPitch(message) {
+  const text = message.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
+  return /\b(?:cover(?:ing)?|featur(?:e|ing)|includ(?:e|ing)|list(?:ing)?) your (?:establishment|business|shop|store|company|brand)\b/.test(text)
+    && /\b(?:travel (?:encyclopedia|guide)|(?:business|online|local) directory)\b/.test(text)
+    && /\b(?:would you be interested|are you interested|(?:we|our team|our staff) handles? (?:the )?(?:research|writing))\b/.test(text)
+    && !/\b(?:orders?|purchases?|help|support|refunds?|returns?|exchanges?|cancel|shipping|delivery|tracking|payment|checkout|sizes?|sizing|fit|accessibility|damaged|missing|sponsor(?:ship)?)\b/.test(text);
+}
+
 // This bot submits independent, randomly cased alphabetic tokens as the
 // message, name and order reference. Require multiple matching fields: a name,
 // an order ID, an email address or a non-Latin message alone is never a signal.
@@ -102,6 +112,9 @@ export async function handleSupport(request, { db, gateway: _gateway, clientKey 
     const claimed = await claimSupportAttempts(db, [`support:ip:${clientKey}`, `support:email:${email}`].map(hash));
     if (!claimed) return reply({ error: `Please wait before trying again, or email ${CLIENT.client.email}.` }, 429);
     await db.sql`DELETE FROM aha_signup_attempts WHERE attempted_at < now() - interval '1 day'`;
+    if (topic === TOPICS.general && !reference && isDirectoryPitch(message)) {
+      return reply({ error: `For directory listings, please email ${CLIENT.client.email}. Your message is still here.` }, 422);
+    }
     const caseId = await saveSupportCase(db, { id: input.requestId, topic, email, text, reference });
     return reply({ ok: true, caseId });
   } catch (error) {

@@ -43,7 +43,8 @@ for (const mode of [
     );
     const config = q.find((x) => x[0] === "config")?.[2] as
       { page_location: string } | undefined;
-    if (mode === "no-analytics") {
+    // Preview builds disable analytics even when the visitor consents.
+    if (process.env.AHA_PRODUCTION_BUILD !== "approved" || mode === "no-analytics") {
       expect(config).toBeUndefined();
       return;
     }
