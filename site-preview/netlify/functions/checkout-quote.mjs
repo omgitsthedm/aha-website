@@ -1,3 +1,4 @@
+import { observeWrite } from "../../server/operations/idle-window.mjs";
 import { getDatabase } from "@netlify/database";
 import { allowedOrigin, checkoutReady, createCheckoutRuntime, requireProductionRequest } from "../../server/checkout/runtime.mjs";
 import { CheckoutError, errorResponse } from "../../server/checkout/errors.mjs";
@@ -14,6 +15,7 @@ function posthogIds(body) {
 
 export default async function checkoutQuote(request, context) {
   if (!requireProductionRequest(request, context) || request.method !== "POST") return new Response(null, { status: 404 });
+  await observeWrite(request, context);
   if (!allowedOrigin(request)) return errorResponse(new CheckoutError("origin_rejected", 403));
   try {
     const body = await jsonBody(request);

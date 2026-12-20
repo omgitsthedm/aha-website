@@ -1,3 +1,4 @@
+import { idleWorker } from "../../server/operations/idle-window.mjs";
 import { getDatabase } from "@netlify/database";
 import { currentCatalog } from "../../server/catalog/current.mjs";
 import { AHA_SITE_ID } from "../../server/fulfillment/runtime.mjs";
@@ -7,6 +8,7 @@ import { trackWorker } from "../../server/operations/worker.mjs";
 
 export default async function notificationDispatch(_request, context) {
   if (context?.site?.id !== AHA_SITE_ID || context?.deploy?.context !== "production") return;
+  if (await idleWorker("notifications", context, Netlify.env)) return;
   const database = getDatabase();
   await trackWorker(database, "notifications", async () => {
     const runtime = createNotificationRuntime({ database, env: Netlify.env });
