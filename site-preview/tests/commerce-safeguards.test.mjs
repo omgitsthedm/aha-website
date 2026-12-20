@@ -257,7 +257,7 @@ test("early commerce check records a real healthy sweep, normal tick avoids SQL 
   assert.ok(issues.includes("receipt_missing") && issues.includes("fulfillment_missing"));
 });
 
-import { allowIdle, idleWorker, idleReport, signalActivity } from "../server/operations/idle-window.mjs";
+import { allowIdle, completedIdleJobs, idleWorker, idleReport, signalActivity } from "../server/operations/idle-window.mjs";
 import { publishSnapshot, readSnapshot } from "../server/operations/health-snapshot.mjs";
 
 test("empty hourly SQL checkpoint authorizes three checked idle ticks, never a fourth", async (t) => {
@@ -285,6 +285,22 @@ test("empty hourly SQL checkpoint authorizes three checked idle ticks, never a f
     await publishSnapshot(store,next);
     assert.equal((await readSnapshot(store,tick+60000)).databaseCheckedAt,report.checkedAt);
   }
+  const current=new Date(stamp+46*60000);
+  assert.ok(await signalActivity(storeFn));
+  assert.equal(await idleReport(context,env,storeFn,current.getTime()),null);
+  const now=()=>current;
+  await pg.query("UPDATE aha_commerce_workers SET last_succeeded_at=$1", [new Date(stamp)]);
+  const idleJobs=await completedIdleJobs(storeFn,"release",current);
+  assert.deepEqual([...idleJobs].sort(),[...jobs].sort());
+  assert.equal((await completedIdleJobs(storeFn,"another",current)).size,0);
+  assert.equal((await completedIdleJobs(storeFn,"release",new Date(+current+60000))).size,0);
+  const inspect=async extra=>codes(await commerceHealth({db,env,now,checkMonitor:false,idleJobs,...extra}));
+  assert.deepEqual(await inspect(),[]);
+  data.delete("idle-fulfillment");
+  assert.ok((await inspect({idleJobs:await completedIdleJobs(storeFn,"release",current)})).includes("fulfillment_worker_stale"));
+  await pg.query("UPDATE aha_commerce_workers SET last_failed_at=$1 WHERE job='notifications'",[current]);
+  assert.ok((await inspect()).includes("notifications_worker_failed"));
+  data.delete("activity-v1");
   assert.equal(await check(stamp+60*60000),false);
   assert.equal(await check(stamp+75*60000),false);
   data.set("latest",report);

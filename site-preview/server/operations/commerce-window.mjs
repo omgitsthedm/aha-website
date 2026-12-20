@@ -1,4 +1,4 @@
-import { allowIdle } from "./idle-window.mjs";
+import { allowIdle, completedIdleJobs } from "./idle-window.mjs";
 import { commerceHealth, runCommerceMonitor } from "./commerce.mjs";
 import { commerceConfiguration } from "./commerce-config.mjs";
 
@@ -70,7 +70,9 @@ export async function monitorWindow({ getDb, getStore, env, deployId, now = () =
     } catch { /* The checkpoint is optional. Continue with a live check. */ }
   }
   const db = getDb();
-  const report = await runCommerceMonitor({ db, env, now });
+  const idleJobs = await completedIdleJobs(getStore, deployId, current);
+  const report = await runCommerceMonitor({ db, env, now,
+    inspect: options => commerceHealth({ ...options, idleJobs }) });
   // A worker may have finished after the eight-second probe. Use this
   // independent result only if all required workers also finished this hour.
   if (report.ok && current.getUTCMinutes() === 8 && deployId) {

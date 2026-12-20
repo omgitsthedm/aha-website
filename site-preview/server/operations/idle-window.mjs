@@ -85,10 +85,31 @@ export async function idleWorker(job, context, env, open = snapshotStore, now = 
     const store = open();
     const lease = await validLease(store, context, env, now, 0);
     if (!lease) return false;
-    await bounded(store.setJSON("idle-"+job, { at: Math.floor(now/minute), stamp:lease.stamp }));
+    await bounded(store.setJSON("idle-"+job, { at: Math.floor(now/minute), stamp:lease.stamp, deployId:lease.deployId }));
     await ping(env,job,true);
     return true;
   } catch { return false; }
+}
+
+// Activity between :52 and :53 invalidates the empty queue, but it cannot
+// undo a completed worker tick. Count only that worker's same-release receipt
+// for freshness. SQL still checks failures, checkout and every delivery.
+export async function completedIdleJobs(open, deployId, current) {
+  const completed = new Set();
+  if (!deployId || current.getUTCMinutes() !== 53) return completed;
+  const at = Math.floor(current.getTime()/minute) - 1;
+  try {
+    const store = open();
+    const lease = await get(store, leaseKey);
+    if (lease?.deployId !== deployId || !Number.isFinite(lease.stamp) ||
+        Math.floor(lease.stamp/3600000) !== Math.floor(at/60) ||
+        ![7,8].includes(new Date(lease.stamp).getUTCMinutes())) return completed;
+    await Promise.allSettled(jobs.map(async job => {
+      const r = await get(store, "idle-"+job);
+      if (r?.deployId === deployId && r.stamp === lease.stamp && r.at === at) completed.add(job);
+    }));
+  } catch { /* Missing proof leaves the existing SQL freshness rule in place. */ }
+  return completed;
 }
 
 export async function idleReport(context, env, open = snapshotStore, now = Date.now(), offset = 1) {
@@ -97,7 +118,7 @@ export async function idleReport(context, env, open = snapshotStore, now = Date.
     const lease = await validLease(store, context, env, now, offset);
     if (!lease) return null;
     const receipts = await Promise.all(jobs.map(job => get(store,"idle-"+job)));
-    if (!receipts.every(r => r?.stamp === lease.stamp && r.at === Math.floor(now/minute)-offset)) return null;
+    if (!receipts.every(r => r?.deployId === lease.deployId && r.stamp === lease.stamp && r.at === Math.floor(now/minute)-offset)) return null;
     return { ok:true, mode:"idle", databaseCheckedAt:new Date(lease.stamp).toISOString(),
       checkedAt:new Date(now).toISOString(), problems:[],
       checks:{...commerceConfiguration(env).checks, delivery_webhook_configured:true, monitor_configured:true} };
