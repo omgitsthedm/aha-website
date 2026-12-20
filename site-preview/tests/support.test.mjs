@@ -148,3 +148,36 @@ test("support preserves legitimate short, international and order-reference-only
     assert.equal(deps.cases.length, 1);
   }
 });
+
+test("directory pitches do not open cases or queue owner notifications", async () => {
+  for (const message of [
+    "Interested in covering your establishment in our travel encyclopedia. Our staff handles research and writing.",
+    "We'd like to feature your shop in our business directory. Would you be interested?",
+    "Can we include YOUR BUSINESS in our online directory? We handle the writing.",
+  ]) {
+    const deps = fixture();
+    const values = await securedInput(deps, { ...input, topic: "general", reference: "", message });
+    const response = await handleSupport(request(values), deps);
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error, /email/i);
+    assert.equal(deps.cases.length, 0);
+    assert.ok(!deps.queried.some(({sql}) => sql.includes("aha_order_notifications")));
+    assert.equal((await handleSupport(request(values), deps)).status, 403);
+  }
+});
+
+test("directory mentions, sponsorships and customer requests remain actionable", async () => {
+  const pitch = "We want to feature your store in our travel guide. Would you be interested?";
+  for (const fields of [
+    { message: "Can you sponsor our local veterans event? Would you be interested?" },
+    { message: "I found your store in a travel encyclopedia. Do you deliver to Canada?" },
+    { message: pitch + " I also need help with my order." },
+    { message: pitch, reference: "ABC123" },
+    ...["product", "order", "returns", "accessibility"].map(topic => ({ topic, message: pitch })),
+  ]) {
+    const deps = fixture();
+    const values = await securedInput(deps, { ...input, topic: "general", reference: "", ...fields });
+    assert.equal((await handleSupport(request(values), deps)).status, 200);
+    assert.equal(deps.cases.length, 1);
+  }
+});
