@@ -1,3 +1,4 @@
+import { idleReport } from "../../server/operations/idle-window.mjs";
 import { publishSnapshot, snapshotStore, unhealthy } from "../../server/operations/health-snapshot.mjs";
 import { heartbeat } from "../../server/operations/heartbeat.mjs";
 import { getDatabase } from "@netlify/database";
@@ -8,7 +9,7 @@ export default async function monitor(_request, context) {
   if (context?.site?.id !== AHA_SITE_ID || context?.deploy?.context !== "production") return;
   const started = new Date().toISOString();
   try {
-    const result = await monitorWindow({
+    const result = await idleReport(context, Netlify.env) ?? await monitorWindow({
       getDb: getDatabase, getStore: snapshotStore, env: Netlify.env, deployId: context.deploy.id,
     });
     await publishSnapshot(snapshotStore(), result);

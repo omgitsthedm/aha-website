@@ -1,3 +1,4 @@
+import { idleWorker } from "../../server/operations/idle-window.mjs";
 import { getDatabase } from '@netlify/database';
 import { getStore } from '@netlify/blobs';
 import { AHA_SITE_ID } from '../../server/fulfillment/runtime.mjs';
@@ -11,7 +12,7 @@ export async function runShipmentWhenDue({ getDb, env, store, clock = Date.now, 
   const startedAt = clock();
   try {
     const checkedAt = await store.get(idleKey, { type: 'json' });
-    if (Number.isFinite(checkedAt) && checkedAt <= startedAt && startedAt - checkedAt < idleMs) return;
+    if (new Date(startedAt).getUTCMinutes() !== 7 && Number.isFinite(checkedAt) && checkedAt <= startedAt && startedAt - checkedAt < idleMs) return;
   } catch { /* If the checkpoint is unavailable, run against the durable queue. */ }
 
   const db = getDb();
@@ -41,6 +42,7 @@ export async function runShipmentWhenDue({ getDb, env, store, clock = Date.now, 
 
 export default async function shipmentTracking(_request,context) {
   if(context?.site?.id!==AHA_SITE_ID || context?.deploy?.context!=='production') return;
+  if (await idleWorker("shipment-tracking", context, Netlify.env)) return;
   let store;
   try {
     store = getStore({

@@ -1,3 +1,4 @@
+import { observeWrite } from "../../server/operations/idle-window.mjs";
 import { getDatabase } from "@netlify/database";
 import { checkoutReady, createCheckoutRuntime, requireProductionRequest } from "../../server/checkout/runtime.mjs";
 import { CheckoutError, errorResponse } from "../../server/checkout/errors.mjs";
@@ -9,6 +10,7 @@ import { dispatchAfterResponse } from "../../server/notifications/dispatch-after
 
 export default async function checkoutStatus(request, context) {
   if (!requireProductionRequest(request, context) || request.method !== "GET") return new Response(null, { status: 404 });
+  await observeWrite(request, context, true);
   try {
     const runtime = createCheckoutRuntime({ database: getDatabase(), env: Netlify.env });
     if (!checkoutReady(runtime.config, { recovery: true })) return errorResponse(new CheckoutError("checkout_unavailable", 503));
