@@ -1,3 +1,4 @@
+import { observeWrite } from "../../server/operations/idle-window.mjs";
 import { ingestCommerceEvent } from "../../server/operations/recovery.mjs";
 import { getDatabase } from "@netlify/database";
 import { sha256, verifySquareSignature } from "../../server/fulfillment/crypto.mjs";
@@ -12,6 +13,7 @@ const json = (value, status = 200) => Response.json(value, { status, headers: { 
 
 export default async function squareWebhook(request, context) {
   if (!requireProductionRequest(request, context)) return json({ accepted: false }, 404);
+  await observeWrite(request, context);
   if (request.method !== "POST") return json({ accepted: false }, 405);
   const rawBody = await webhookBody(request);
   if (rawBody === null) return json({ accepted: false }, 413);

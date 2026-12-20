@@ -1,3 +1,4 @@
+import { observeWrite } from "../../server/operations/idle-window.mjs";
 import { permitPaymentAttempt } from "../../server/checkout/abuse.mjs";
 import { getDatabase } from "@netlify/database";
 import { allowedOrigin, checkoutReady, createCheckoutRuntime, requireProductionRequest } from "../../server/checkout/runtime.mjs";
@@ -19,6 +20,7 @@ async function capturePurchase(runtime, checkoutId) {
 
 export default async function checkoutPay(request, context) {
   if (!requireProductionRequest(request, context) || request.method !== "POST") return new Response(null, { status: 404 });
+  await observeWrite(request, context);
   if (!allowedOrigin(request)) return errorResponse(new CheckoutError("origin_rejected", 403));
   try {
     const body = await jsonBody(request);

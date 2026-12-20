@@ -1,3 +1,4 @@
+import { observeWrite } from "../../server/operations/idle-window.mjs";
 import { getDatabase } from "@netlify/database";
 import { handleAdmin } from "../../server/admin/api.mjs";
 import { requireProductionRequest } from "../../server/fulfillment/runtime.mjs";
@@ -6,6 +7,7 @@ import { requireProductionRequest } from "../../server/fulfillment/runtime.mjs";
 // passkey session (see server/admin/auth.mjs).
 export default async function adminApi(request, context) {
   if (!requireProductionRequest(request, context)) return new Response(null, { status: 404 });
+  await observeWrite(request, context);
   return handleAdmin(request, { db: getDatabase(), env: Netlify.env, context });
 }
 

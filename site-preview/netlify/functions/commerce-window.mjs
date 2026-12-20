@@ -1,3 +1,4 @@
+import { idleReport } from "../../server/operations/idle-window.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { getDatabase } from "@netlify/database";
 import { AHA_SITE_ID } from "../../server/fulfillment/runtime.mjs";
@@ -10,6 +11,7 @@ export default async function windowCheck(_request, context) {
   if (context?.site?.id !== AHA_SITE_ID || context?.deploy?.context !== "production" || !context.deploy.id) return;
   await delay(8000);
   try {
+    if (await idleReport(context, Netlify.env, snapshotStore, Date.now(), 0)) return;
     const ready = await prepareWindow({
       db: getDatabase(), store: snapshotStore(), env: Netlify.env, deployId: context.deploy.id,
     });

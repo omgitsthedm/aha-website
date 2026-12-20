@@ -256,3 +256,90 @@ test("early commerce check records a real healthy sweep, normal tick avoids SQL 
   const issues = codes(await commerceHealth({ db, env }));
   assert.ok(issues.includes("receipt_missing") && issues.includes("fulfillment_missing"));
 });
+
+import { allowIdle, completedIdleJobs, idleWorker, idleReport, signalActivity } from "../server/operations/idle-window.mjs";
+import { publishSnapshot, readSnapshot } from "../server/operations/health-snapshot.mjs";
+
+test("empty hourly SQL checkpoint authorizes three checked idle ticks, never a fourth", async (t) => {
+  const {db,pg} = await database(t);
+  const data = new Map();
+  const store = {get:async k=>data.get(k) ?? null, setJSON:async(k,x)=>{data.set(k,x);return {modified:true};},
+    getWithMetadata: async k=>({ data:data.get(k),etag:"tag" })};
+  const context={deploy:{id:"release"}};
+  const stamp=Date.UTC(2026,11,20,11,7,10);
+  const report={ok:true,checkedAt:new Date(stamp).toISOString(),problems:[],checks:{}};
+  const args={db,store,deployId:"release",tracking:env.get("AHA_TRACKING_ENABLED")==="true",report,now:stamp};
+  assert.equal(await allowIdle(args),true);
+  data.set("latest",report);
+  const storeFn=()=>store;
+  const jobs=["fulfillment","notifications","square-recovery","shipment-tracking"];
+  const ping=async()=>true;
+  const check=(time,name=jobs[0])=>idleWorker(name,context,env,storeFn,time,ping);
+  for(const offset of [15,30,45]) {
+    const tick=stamp+offset*60000;
+    assert.equal(await idleReport(context,env,storeFn,tick+60000),null);
+    for (const name of jobs) assert.equal(await check(tick,name),true);
+    assert.ok(await idleReport(context,env,storeFn,tick,0));
+    const next=await idleReport(context,env,storeFn,tick+60000);
+    assert.equal(next.mode,"idle");
+    await publishSnapshot(store,next);
+    assert.equal((await readSnapshot(store,tick+60000)).databaseCheckedAt,report.checkedAt);
+  }
+  const current=new Date(stamp+46*60000);
+  assert.ok(await signalActivity(storeFn));
+  assert.equal(await idleReport(context,env,storeFn,current.getTime()),null);
+  const now=()=>current;
+  await pg.query("UPDATE aha_commerce_workers SET last_succeeded_at=$1", [new Date(stamp)]);
+  const idleJobs=await completedIdleJobs(storeFn,"release",current);
+  assert.deepEqual([...idleJobs].sort(),[...jobs].sort());
+  assert.equal((await completedIdleJobs(storeFn,"another",current)).size,0);
+  assert.equal((await completedIdleJobs(storeFn,"release",new Date(+current+60000))).size,0);
+  const inspect=async extra=>codes(await commerceHealth({db,env,now,checkMonitor:false,idleJobs,...extra}));
+  assert.deepEqual(await inspect(),[]);
+  data.delete("idle-fulfillment");
+  assert.ok((await inspect({idleJobs:await completedIdleJobs(storeFn,"release",current)})).includes("fulfillment_worker_stale"));
+  await pg.query("UPDATE aha_commerce_workers SET last_failed_at=$1 WHERE job='notifications'",[current]);
+  assert.ok((await inspect()).includes("notifications_worker_failed"));
+  data.delete("activity-v1");
+  assert.equal(await check(stamp+60*60000),false);
+  assert.equal(await check(stamp+75*60000),false);
+  data.set("latest",report);
+  const tick=stamp+15*60000;
+  assert.equal(await check(tick),true);
+  assert.equal(await idleWorker(jobs[0],{deploy:{id:"new"}},env,storeFn,tick,ping),false);
+  assert.equal(await idleWorker(jobs[0],context,{get:()=>null},storeFn,tick,ping),false);
+  assert.equal(await idleWorker(jobs[0],context,env,()=>{throw Error("offline")},tick,ping),false);
+  assert.equal(await signalActivity(storeFn),true);
+  assert.equal(await check(tick),false);
+  assert.equal(await signalActivity(()=>{throw Error("offline")}),false);
+  assert.equal(await allowIdle({...args,store:{...store,get:async()=>null},db:{sql:async()=>[{busy:true}]}}),false);
+  assert.equal(await allowIdle({...args,report:{...report,ok:false}}),false);
+  assert.equal((await pg.query("SELECT count(*) AS n FROM aha_order_notifications")).rows[0].n,0);
+});
+
+test("an idle day keeps 96 monitor ticks with 24 full windows, including slow hourly checks", async () => {
+  const data = new Map();
+  const store = {get:async k=>data.get(k) ?? null, setJSON:async(k,x)=>data.set(k,x)};
+  const context={deploy:{id:"prod"}};
+  const db={sql:async()=>[{busy:false}]};
+  let sweeps=0, idle=0;
+  for(let tick=0;tick<96;tick++){
+    const now = Date.UTC(2026,11,20,0,7+tick*15,10);
+    const results=await Promise.all(["fulfillment","notifications","square-recovery","shipment-tracking"].map(
+      job=>idleWorker(job,context,env,()=>store,now,async()=>true)));
+    const result=await idleReport(context,env,()=>store,now+60000);
+    if(result){
+      assert.ok(results.every(Boolean));
+      idle++;
+      data.set("latest",result);
+    }else{
+      assert.ok(results.every(x=>!x));
+      sweeps++;
+      const stamp=now+(sweeps%2)*60000;
+      const report={ok:true,checkedAt:new Date(stamp).toISOString(),problems:[]};
+      data.set("latest",report);
+      assert.ok(await allowIdle({db,store,deployId:"prod",tracking:env.get("AHA_TRACKING_ENABLED")==="true",report,now:stamp}));
+    }
+  }
+  assert.deepEqual({sweeps,idle},{sweeps:24,idle:72});
+});

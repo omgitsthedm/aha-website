@@ -5,7 +5,7 @@ import { ownerReportConfig, SITE_URL } from "./runtime.mjs";
 
 const MINUTE = 60_000;
 const problem = (code, count = 1) => ({ code, count: Number(count) });
-export async function commerceHealth({ db, env, now = () => new Date(), checkMonitor = true }) {
+export async function commerceHealth({ db, env, now = () => new Date(), checkMonitor = true, idleJobs = new Set() }) {
   const { checks } = commerceConfiguration(env);
   checks.delivery_webhook_configured = Boolean(env.get("RESEND_WEBHOOK_SECRET"));
   checks.monitor_configured = Boolean(env.get("AHA_COMMERCE_MONITOR_TOKEN"));
@@ -89,7 +89,7 @@ export async function commerceHealth({ db, env, now = () => new Date(), checkMon
   for (const job of ["fulfillment", "notifications", "square-recovery", ...(env.get("AHA_TRACKING_ENABLED")==="true" ? ["shipment-tracking"] : [])]) {
     const row = workers.find((entry) => entry.job === job);
     const limit = 45;
-    if (!row || now().getTime() - new Date(row.last_succeeded_at ?? row.created_at).getTime() > limit * MINUTE)
+    if (!row || (!idleJobs.has(job) && now().getTime() - new Date(row.last_succeeded_at ?? row.created_at).getTime() > limit * MINUTE))
       problems.push(problem(`${job}_worker_stale`));
     else if (row.last_failed_at && (!row.last_succeeded_at || new Date(row.last_failed_at) > new Date(row.last_succeeded_at)))
       problems.push(problem(`${job}_worker_failed`));
