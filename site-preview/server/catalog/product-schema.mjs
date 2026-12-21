@@ -6,6 +6,21 @@ function sizeUrl(origin, product, variant) {
   return `${origin}/shop/${product.slug}/?size=${encodeURIComponent(variant.size)}`;
 }
 
+// Every color page describes the same group. Garment colors, fiber percentages
+// and ink can differ, so keep those details on the individual variants.
+function groupDescription(product, siblings) {
+  if (!siblings.length) return product.description;
+  const shared = (...keys) => keys.every(key =>
+    product[key] && siblings.every(other => other[key] === product[key])
+  );
+  if (product.typeLabel === "Beanie") {
+    if (!shared("typeLabel", "blank", "fit")) return undefined;
+    return `${product.blank} beanie, ${product.fit}.`;
+  }
+  if (!shared("typeLabel", "weightOz", "fabricType", "fit")) return undefined;
+  return `${merchantGroupName(product)} in ${product.weightOz} oz ${product.fabricType} with a ${product.fit} fit.`;
+}
+
 export function productGroupSchema(product, catalog, origin) {
   const groupId = merchantGroupId(product);
   const siblings = otherColors(product, catalog);
@@ -37,7 +52,8 @@ export function productGroupSchema(product, catalog, origin) {
     "@context": "https://schema.org", "@type": "ProductGroup",
     name: merchantGroupName(product),
     productGroupID: groupId, brand: { "@type": "Brand", name: "After Hours Agenda" },
-    ...(multiColor ? {} : { description: product.description, color: product.color, material: product.composition }),
+    description: groupDescription(product, siblings),
+    ...(multiColor ? {} : { color: product.color, material: product.composition }),
     ...(multiColor ? {} : { image: gallery }), variesBy, hasVariant: [...localVariants, ...otherVariants]
   };
 }

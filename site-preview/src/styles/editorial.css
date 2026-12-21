@@ -150,10 +150,23 @@ picture{display:block}
 .campaign-set .campaign-grid{gap:20px;align-items:start}
 .lookbook-set:nth-of-type(even) .campaign-grid>figure:nth-child(2){margin-top:80px}
 .lookbook-set:nth-of-type(odd) .campaign-grid>figure:nth-child(3){margin-top:80px}
-.campaign-grid figure{position:relative;min-width:0}
-.campaign-grid img{aspect-ratio:2/3;border:1px solid var(--line)}
-.campaign-grid figcaption{font:400 12px/1.7 var(--mono);color:var(--muted);height:auto;padding:10px 0}
-.look-chip{font-size:12px;min-height:44px;top:12px;left:12px;right:auto;bottom:auto;text-transform:none;letter-spacing:0}
+.campaign-set .campaign-grid+.campaign-grid{margin-top:24px}
+.campaign-set .campaign-grid:not(:has(figure:not([hidden]))){display:none}
+.campaign-set .campaign-grid figure{container:look / inline-size;position:relative;min-width:0}
+.campaign-set .campaign-grid img{height:auto;aspect-ratio:var(--look-ratio);object-fit:contain;border:1px solid var(--line)}
+.campaign-set .campaign-grid figcaption{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin:10px 0 0;font:400 12px/1.55 var(--mono);color:var(--muted);height:auto;padding:0;overflow-wrap:anywhere}
+.campaign-set .look-chip{position:static;min-height:44px;padding-inline:12px;justify-content:center;font-size:12px;text-transform:none;letter-spacing:0}
+/* One keyboard stop per frame. Keep the link below the print and the photo tappable. */
+.campaign-set .look-chip::after{content:"";position:absolute;inset:0}
+.campaign-set .look-chip:focus-visible::after{outline:3px solid var(--ink);outline-offset:3px}
+@container look (max-width:180px){
+ .campaign-set .campaign-grid figcaption{grid-template-columns:1fr;text-wrap:balance}
+}
+@media(min-width:761px){
+ .campaign-set .campaign-grid{display:flex}
+ .campaign-set .campaign-grid figure{flex:1 1 0}
+ .campaign-set .campaign-grid figure.look-wide{flex-grow:2}
+}
 .collection-hero{gap:5vw;padding-block:45px 60px}
 .collection-hero h1{font-size:clamp(42px,6vw,88px);line-height:1.02;overflow-wrap:anywhere}
 .collection-hero-image img{aspect-ratio:3/4;max-height:760px}
@@ -333,12 +346,12 @@ picture{display:block}
  .campaign-set{padding-bottom:38px}
  .lookbook-set{padding-top:24px}
  .campaign-set .campaign-grid{grid-template-columns:1fr 1fr;gap:24px 12px;margin:0}
- .campaign-set .campaign-grid>figure:first-child{grid-column:1/-1}
- .campaign-grid img,.campaign-set .campaign-grid img{height:auto;max-height:none;aspect-ratio:2/3;border:1px solid var(--line)}
- .lookbook-set .campaign-grid>figure:first-child img{aspect-ratio:4/5;object-position:center 43%}
+ .campaign-set .campaign-grid[data-layout="portrait"]>figure:first-child,
+ .campaign-set .campaign-grid[data-layout="wide-last"]>.look-wide,
+ .campaign-set .campaign-grid[data-layout="stack"]>figure{grid-column:1/-1}
+ .campaign-set .campaign-grid img{max-height:none}
  .lookbook-set:nth-of-type(even) .campaign-grid>figure:nth-child(2),.lookbook-set:nth-of-type(odd) .campaign-grid>figure:nth-child(3){margin-top:0}
- .campaign-grid figcaption{height:auto;padding:10px 0;font-size:12px;line-height:1.65}
- .look-chip{min-height:44px;font-size:12px;top:8px;left:8px;right:auto;bottom:auto}
+ .campaign-set .campaign-grid figcaption{gap:8px;margin-top:8px}
  .collection-hero{grid-template-columns:1fr;padding-top:30px;gap:28px}
  .collection-hero h1{font-size:clamp(36px,9vw,54px)}
  .collection-hero-image img{max-height:600px}
@@ -396,9 +409,7 @@ picture{display:block}
 /* Keep shopping fields readable and avoid iOS focus zoom. */
 .checkout-panel input,.checkout-panel select,.quantity-field input,.bag-line select{font-size:max(16px,1rem)}
 
-/* Keep the whole editorial photo actionable and the sizing link beside its choice. */
-.look-photo-link{display:block;color:inherit}
-.look-photo-link:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+/* Keep the sizing link beside its choice. */
 .size-head{flex-wrap:wrap;column-gap:16px;row-gap:4px}
 .size-head .size-link{margin:0;min-height:44px;display:inline-flex;align-items:center;font-size:.78rem}
 .account-recovery{max-width:65ch;margin-top:24px}

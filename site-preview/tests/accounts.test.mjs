@@ -13,7 +13,7 @@ import { ACCOUNT_COOKIE } from "../server/customers/auth.mjs";
 import { earlyAccessLocks } from "../server/customers/early-access.mjs";
 import { handleReviews } from "../server/customers/reviews-api.mjs";
 import { cleanReview, publicReviews } from "../server/customers/reviews.mjs";
-import { orderToken } from "../server/orders/status.mjs";
+import { orderToken, handleOrderStatus } from "../server/orders/status.mjs";
 import { hkdfSync } from "node:crypto";
 
 const ORIGIN = "https://afterhoursagenda.com";
@@ -263,6 +263,38 @@ test("reviews: the owner approves in the admin, the product page shows them, and
 });
 
 
+test("account order summaries agree with the signed order link without exposing provider or billing details", async (t) => {
+  const db = await isolated(t);
+  const session = await customer(db);
+  const id = "ORDERSTATUS001";
+  await order(db, id, { state: "submitted_reconciled" });
+  await db.sql`INSERT INTO aha_order_financials(square_order_id,square_payment_id,payment_state) VALUES (${id},'PAYMENT1','COMPLETED')`;
+  const link = { o: id, k: token(id) };
+  assert.equal((await account(db, "orders", { method: "POST",session,body:link })).status, 200);
+  for (const [provider, refund, dispute, cancellation, expected] of [
+    ["In Production", "none", "none", "none", "creating"],
+    ["On Hold", "none", "none", "none", "review"],
+    ["Ready To Ship", "none", "none", "none", "ready"],
+    ["Ready To Ship", "pending", "none", "none", "review"],
+    ["Ready To Ship", "refunded", "none", "none", "refunded"],
+    ["Ready To Ship", "none", "open", "none", "review"],
+    ["Ready To Ship", "none", "none", "cancelled", "cancelled"],
+    ["Shipped", "none", "none", "none", "delivered"],
+  ]) {
+    await db.sql`UPDATE aha_fulfillment_orders SET provider_status=${provider},
+       state=CASE WHEN ${provider}='Shipped' THEN 'shipped' ELSE 'submitted_reconciled' END,
+       delivered_at=CASE WHEN ${provider}='Shipped' THEN now() END WHERE square_order_id=${id}`;
+    await db.sql`UPDATE aha_order_financials SET refund_state=${refund},dispute_state=${dispute},cancellation_state=${cancellation}
+      WHERE square_order_id=${id}`;
+    const [listed] = (await account(db,"me",{session})).body.orders;
+    const status = await handleOrderStatus(new Request(new URL(listed.url,ORIGIN)),{db,env});
+    const signed = await status.json();
+    assert.equal(signed.stage,expected);
+    assert.equal(listed.stage,expected);
+    assert.doesNotMatch(JSON.stringify(listed),/provider_status|refund_state|PAYMENT1|dispute_state|@/);
+  }
+});
+
 test("a paid order can join an account before the supplier handoff", async (t) => {
   const db = await isolated(t); const session = await customer(db);
   await db.sql`INSERT INTO aha_checkout_sessions (checkout_id,token_sha256,state,currency,cart_json,shipping_address_json,order_payload_json,subtotal_cents,shipping_cents,tax_cents,total_cents,order_idempotency_key,expires_at,square_order_id,square_payment_id)
@@ -271,4 +303,47 @@ test("a paid order can join an account before the supplier handoff", async (t) =
   const [listed] = (await account(db, "me", { session })).body.orders;
   assert.equal(listed.stage, "paid");
   assert.equal(listed.items[0].title, "Insomniac Hoodie — Black");
+  for (const country of ["US","GB",""]) {
+    await db.sql`UPDATE aha_checkout_sessions SET shipping_address_json=${JSON.stringify({country,city:"PRIVATE-TEST"})}::jsonb WHERE checkout_id='paid-only'`;
+    const signed = await (await handleOrderStatus(new Request(new URL(listed.url, ORIGIN)), {db,env})).json();
+    assert.equal(signed.stage,"paid");
+    assert.equal(signed.domesticEstimate,country === "US" ? true : undefined);
+    assert.doesNotMatch(JSON.stringify(signed),/shipping_address|country|PRIVATE-TEST/);
+  }
+});
+
+test("order summaries and signed links show a missed deadline, a revised date and the correct domestic estimate", async t => {
+  const db=await isolated(t), session=await customer(db), id="ORDERWINDOW01";
+  await order(db,id,{state:"submitted_reconciled"});
+  assert.equal((await account(db,"orders",{method:"POST",session,body:{o:id,k:token(id)}})).status,200);
+  for (const [code,days,expected] of [["US",-2,"delayed"],["US",2,"creating"],["CA",2,"creating"],[null,2,"creating"],["US",-2,"delayed"]]) {
+    const data=JSON.stringify({order_number:id,shipping_address:{country_code:code,city:"PRIVATE-TEST"}});
+    await db.sql`UPDATE aha_fulfillment_orders SET provider_status='In Production',provider_expected_at=now()+${days}::int * interval '1 day',apliiq_payload=${data}::jsonb WHERE square_order_id=${id}`;
+    const [listed]=(await account(db,"me",{session})).body.orders;
+    const signed=await (await handleOrderStatus(new Request(new URL(listed.url,ORIGIN)),{db,env})).json();
+    assert.equal(listed.stage,expected);
+    assert.equal(signed.stage,expected);
+    assert.equal(listed.domesticEstimate,undefined);
+    assert.equal(signed.domesticEstimate,code==="US" && expected==="creating" ? true : undefined);
+    assert.doesNotMatch(JSON.stringify([listed,signed]),/shipping_address|country|PRIVATE-TEST|provider_expected_at|provider_status/);
+  }
+});
+
+test("a later estimate supersedes the shop calendar only on eligible signed orders", async t => {
+  const db=await isolated(t), id="ORDERREVISED1";
+  await order(db,id,{state:"submitted_reconciled"});
+  const url=new URL("/api/orders/status",ORIGIN);
+  url.searchParams.set("o",id);
+  url.searchParams.set("k",token(id));
+  const response=async()=>(await handleOrderStatus(new Request(url),{db,env})).json();
+  const revised=new Date(Date.now()+45*86400000).toISOString().slice(0,10);
+  await db.sql`UPDATE aha_fulfillment_orders SET payment_created_at=now(),provider_status='In Production',
+    provider_expected_at=${revised+"T23:59:59.999Z"}::timestamptz WHERE square_order_id=${id}`;
+  const current=await response();
+  assert.equal(current.revisedShipDay,revised);
+  assert.doesNotMatch(JSON.stringify(current),/provider_/);
+  await db.sql`UPDATE aha_fulfillment_orders SET provider_status='On Hold' WHERE square_order_id=${id}`;
+  assert.equal((await response()).revisedShipDay,undefined);
+  await db.sql`UPDATE aha_fulfillment_orders SET provider_status='In Production',provider_expected_at=now()+interval '1 day' WHERE square_order_id=${id}`;
+  assert.equal((await response()).revisedShipDay,undefined);
 });

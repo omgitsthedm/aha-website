@@ -29,3 +29,18 @@ export function recommendationsFor(product, products, limit = 4) {
     })
     .slice(0, limit);
 }
+
+// These collection pages have only one incoming link each. Limit the first test
+// to existing collection routes with another available piece to compare.
+const collectionLinks = new Map([
+  ["Mighty Mick’s", { href: "/shop/mighty-micks/", label: "Shop the Mighty Mick’s collection" }],
+  ["The City", { href: "/shop/the-city/", label: "Shop The City collection" }],
+  ["Yikes!", { href: "/shop/yikes/", label: "Shop the Yikes! collection" }],
+]);
+
+export function collectionLinkFor(product, products) {
+  const link = collectionLinks.get(product.collection);
+  if (!link || isOffSale(product.slug)) return null;
+  return products.some(piece => piece.collection === product.collection
+    && piece.slug !== product.slug && !isOffSale(piece.slug)) ? link : null;
+}

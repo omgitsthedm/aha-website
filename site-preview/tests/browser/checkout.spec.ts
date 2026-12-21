@@ -429,7 +429,11 @@ test("checkout: flags the first missing delivery field and requires French fulfi
   await expect(page.locator("[data-checkout-errors]")).toContainText("State, province or region, Postal code");
   await expect(page.getByLabel("State / province")).toBeFocused();
   expect(quoteBodies).toHaveLength(0);
+  await expect(page.getByLabel("State / province")).toHaveAccessibleDescription("Enter your region, such as Île-de-France.");
+  await expect(page.locator("#checkout-problem-region")).toBeInViewport();
   await page.getByLabel("State / province").fill("Île-de-France");
+  await expect(page.locator("#checkout-problem-region")).toBeHidden();
+  await expect(page.getByLabel("Postal code")).toHaveAttribute("aria-invalid", "true");
   await page.getByLabel("Postal code").fill("75001");
   await page.getByRole("button", { name: "Confirm total", exact: true }).click();
   await expect.poll(() => quoteBodies.length).toBe(1);
@@ -453,7 +457,7 @@ test("mobile decline is visible, preserves address and bag, and restores Apple P
   await expect(error).toBeFocused();
   await expect(error).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("mobile-decline.png") });
-  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("avery@example.com");
+  await expect(page.getByRole("textbox", { name: "Email", exact: true })).toHaveValue("avery@example.com");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("aha-cart-v2") || "[]"))).toHaveLength(1);
   await page.getByRole("button", { name: "Confirm total again", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pay with Apple Pay", exact: true })).toBeEnabled();
@@ -461,8 +465,7 @@ test("mobile decline is visible, preserves address and bag, and restores Apple P
 });
 
 
-test("blocked browser storage prevents an unrecoverable charge", async ({ page }) => {
-  await page.addInitScript(() => Object.defineProperty(Storage.prototype, "setItem", { value: () => { throw new DOMException("Storage blocked"); } }));
+test("blocked browser storage prevents an unrecoverable charge even after a successful quote", async ({ page }) => {
   await mockSquare(page);
   let payments = 0;
   await page.route("**/api/checkout/config", (route) => route.fulfill({ json: { appId: "public-app", locationId: "location", countryCode: "US", currencyCode: "USD", methods: { card: true } } }));
@@ -471,6 +474,8 @@ test("blocked browser storage prevents an unrecoverable charge", async ({ page }
   await page.goto("/checkout/?products=R5UCZCGSJMR3Z4HJDVOD3ZIK%3A1");
   await fillAddress(page);
   await page.getByRole("button", { name: "Confirm total", exact: true }).click();
+  await expect(page.getByRole("button", {name:"Pay securely"})).toBeEnabled();
+  await page.evaluate(() => Object.defineProperty(Storage.prototype, "setItem", { value: () => { throw new DOMException("Storage blocked"); } }));
   await page.getByRole("button", { name: "Pay securely" }).click();
   await expect(page.locator("[data-payment-error]")).toContainText("storage is unavailable");
   expect(payments).toBe(0);
@@ -483,4 +488,54 @@ test("legacy unresolved wallet attempts do not expire into permission to pay", a
   await expect(page.locator("[data-checkout-message]")).toContainText("Please do not try again yet");
   await expect(page.locator("[data-checkout-form]")).toHaveAttribute("inert", "");
   await expect(page.locator("[data-pay-card]")).toBeDisabled();
+});
+
+test("address corrections stay by each field, never send bad quotes and keep form values private", async ({ page }) => {
+  const quotes: unknown[] = [];
+  await page.setViewportSize({ width: 390, height: 740 });
+  await mockSquare(page);
+  await page.addInitScript(() => {
+    const records: unknown[] = [];
+    document.addEventListener("aha:checkout-friction", e => records.push((e as CustomEvent).detail));
+    Object.defineProperty(window, "issueRecords", { value: records });
+  });
+  await page.route("**/api/checkout/config", route => route.fulfill({ json: { methods: { card: false } } }));
+  await page.route("**/api/checkout/quote", route => {
+    quotes.push(route.request().postDataJSON());
+    return route.fulfill({ json: quote });
+  });
+  await page.goto("/checkout/?products=R5UCZCGSJMR3Z4HJDVOD3ZIK%3A1");
+  await fillAddress(page);
+  const contact = page.getByRole("textbox", { name: "Email", exact: true });
+  const state = page.getByRole("textbox", { name: "State / province", exact: true });
+  const postal = page.getByRole("textbox", { name: "Postal code", exact: true });
+  const submit = page.getByRole("button", { name: "Confirm total", exact: true });
+  await page.getByLabel("First name").fill("   ");
+  await contact.fill("a@b");
+  await state.fill("Arizon");
+  await postal.fill("85");
+  await submit.click();
+  await expect(page.getByLabel("First name")).toBeFocused();
+  await expect(page.locator('[data-checkout-form] [aria-invalid="true"]')).toHaveCount(4);
+  await expect(contact).toHaveAccessibleDescription("Enter a full email address for your receipt.");
+  await expect(state).toHaveAccessibleDescription("Enter a U.S. state name or its two-letter code.");
+  await expect(postal).toHaveAccessibleDescription("Enter a five-digit ZIP code or ZIP+4.");
+  await page.getByLabel("First name").fill("Avery");
+  await contact.fill("avery@example.com");
+  await state.fill("Arizona");
+  await expect(page.locator('[data-checkout-form] [aria-invalid="true"]')).toHaveCount(1);
+  await submit.click();
+  await expect(postal).toBeFocused();
+  await expect(page.locator("#checkout-problem-postalCode")).toBeInViewport();
+  await expect(page.locator("[data-checkout-errors]")).toHaveText("Please correct Postal code.");
+  expect(quotes).toEqual([]);
+  expect(await page.evaluate(() => Reflect.get(window, "issueRecords"))).toEqual([
+    { reason: "validation" }, { reason: "validation" },
+  ]);
+  await postal.fill("85004-1234");
+  await expect(page.locator("[data-checkout-errors]")).toBeHidden();
+  await expect(page.locator(".field-problem:visible")).toHaveCount(0);
+  await submit.click();
+  await expect.poll(() => quotes.length).toBe(1);
+  expect(quotes[0]).toMatchObject({ shippingAddress: { region: "Arizona", postalCode: "85004-1234" } });
 });

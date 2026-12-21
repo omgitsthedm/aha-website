@@ -1,8 +1,20 @@
 ---
 import Site from '../layouts/Site.astro';
+import { checkoutCopy } from '../data/checkout-copy';
 import products from '../data/products.json';
+import { US_STATE_NAMES } from '../../server/checkout/catalog.mjs';
+
+// These reference values are rendered on the delivery form only.
+const usRegions = Object.entries(US_STATE_NAMES).flat().join('|').toUpperCase();
+const quoteHints = {
+  early_access_only: "A piece in your bag is available to account holders first. Sign in or remove it to continue.",
+  invalid_cart: "A piece or size in your bag is no longer available. Review your bag before continuing.",
+  unsupported_destination: "We can’t ship to that country yet. Choose a supported delivery country.",
+  invalid_discount_code: "That discount code is invalid or has expired. Check the code or leave it blank to continue.",
+  invalid_address: "We couldn’t confirm this address. Review it and try again.",
+};
 ---
-<Site title="Your bag" description="Review your After Hours Agenda selections, confirm delivery details and pay securely with Square." noindex>
+<Site title="Your bag" description="Check garment sizes, confirm delivery details and pay securely with Square." noindex>
   <section class="shell checkout-page" data-checkout-page>
     <header class="checkout-heading">
       <p class="label">Your selections</p>
@@ -13,13 +25,15 @@ import products from '../data/products.json';
     <button class="text-button checkout-status-check" type="button" data-check-payment-status hidden>Check payment status</button>
     <section class="bag-layout" aria-label="Bag and checkout">
       <div>
-        <div class="bag-lines" data-cart-lines></div>
-        <div class="bag-empty" data-cart-empty>
+        <div class="bag-lines" data-cart-lines>
+          <p class="checkout-message">If your bag doesn’t load, enable JavaScript and reload this page. If you came from an app, try opening the link in your browser.</p>
+        </div>
+        <div class="bag-empty" data-cart-empty hidden>
           <p class="label">Nothing selected yet</p>
           <h2>Find your next piece.</h2>
           <a class="button" href="/shop/">Shop it all </a>
         </div>
-        <div class="cart-subtotal" data-cart-subtotal>$0.00</div>
+        <div class="cart-subtotal" data-cart-subtotal></div>
       </div>
       <section class="checkout-panel" data-checkout-panel aria-labelledby="checkout-title" hidden>
         <p class="label">Secure checkout</p>
@@ -31,27 +45,51 @@ import products from '../data/products.json';
           <div id="aha-express-google" data-express-google></div>
           <p class="checkout-note" data-express-status aria-live="polite"></p>
         </div>
-        <form data-checkout-form novalidate>
+        <form data-checkout-form data-checkout-copy={JSON.stringify(checkoutCopy)} data-quote-hints={JSON.stringify(quoteHints)} novalidate>
           <div id="checkout-errors" class="checkout-errors" data-checkout-errors role="alert" tabindex="-1" hidden></div>
           <fieldset>
             <legend>Contact</legend>
             <div class="checkout-fields two-up">
-              <label>First name<input name="firstName" autocomplete="given-name" required aria-describedby="checkout-errors" /></label>
-              <label>Last name<input name="lastName" autocomplete="family-name" required aria-describedby="checkout-errors" /></label>
+              <label>First name
+                <input name="firstName" autocomplete="given-name" required aria-describedby="checkout-problem-firstName" />
+                <span id="checkout-problem-firstName" class="field-problem" aria-hidden="true"></span>
+              </label>
+              <label>Last name
+                <input name="lastName" autocomplete="family-name" required aria-describedby="checkout-problem-lastName" />
+                <span id="checkout-problem-lastName" class="field-problem" aria-hidden="true"></span>
+              </label>
             </div>
-            <label>Email<input name="email" type="email" autocomplete="email" required aria-describedby="checkout-errors" /></label>
+            <label>Email
+              <input name="email" data-hint="Enter a full email address for your receipt." type="email" pattern=".+@.+[.].+" autocomplete="email" required aria-describedby="checkout-problem-email" />
+              <span id="checkout-problem-email" class="field-problem" aria-hidden="true"></span>
+            </label>
             <label>Phone <span class="field-optional">optional</span><input name="phone" type="tel" autocomplete="tel" /></label>
           </fieldset>
           <fieldset>
             <legend>Shipping address</legend>
-            <label>Address<input name="addressLine1" autocomplete="address-line1" required aria-describedby="checkout-errors" /></label>
+            <label>Address
+              <input name="addressLine1" autocomplete="address-line1" required aria-describedby="checkout-problem-addressLine1" />
+              <span id="checkout-problem-addressLine1" class="field-problem" aria-hidden="true"></span>
+            </label>
             <label>Apartment, suite, etc. <span class="field-optional">optional</span><input name="addressLine2" autocomplete="address-line2" /></label>
             <div class="checkout-fields address-row">
-              <label>City<input name="city" autocomplete="address-level2" required aria-describedby="checkout-errors" /></label>
-              <label data-region-label>State / province<span class="field-optional" data-region-optional> optional</span><input name="region" autocomplete="address-level1" aria-describedby="checkout-errors" /></label>
-              <label data-postal-label>Postal code<span class="field-optional" data-postal-optional> optional</span><input name="postalCode" autocomplete="postal-code" aria-describedby="checkout-errors" /></label>
+              <label>City
+                <input name="city" autocomplete="address-level2" required aria-describedby="checkout-problem-city" />
+                <span id="checkout-problem-city" class="field-problem" aria-hidden="true"></span>
+              </label>
+              <label data-region-label>State / province
+                <input data-field-name="State, province or region" required name="region" data-us-regions={usRegions} data-state-hint="Enter a U.S. state name or its two-letter code." data-region-hint="Enter your region, such as Île-de-France." autocomplete="address-level1" aria-describedby="checkout-problem-region" />
+                <span id="checkout-problem-region" class="field-problem" aria-hidden="true"></span>
+              </label>
+              <label data-postal-label>Postal code
+                <input required name="postalCode" data-zip-hint="Enter a five-digit ZIP code or ZIP+4." autocomplete="postal-code" aria-describedby="checkout-problem-postalCode" />
+                <span id="checkout-problem-postalCode" class="field-problem" aria-hidden="true"></span>
+              </label>
             </div>
-            <label>Country<select name="country" autocomplete="country" required><option value="US">United States</option><option value="AU">Australia</option><option value="AT">Austria</option><option value="BE">Belgium</option><option value="CA">Canada</option><option value="CZ">Czechia</option><option value="DK">Denmark</option><option value="FI">Finland</option><option value="FR">France</option><option value="DE">Germany</option><option value="GR">Greece</option><option value="IE">Ireland</option><option value="IT">Italy</option><option value="JP">Japan</option><option value="NL">Netherlands</option><option value="NO">Norway</option><option value="PL">Poland</option><option value="PT">Portugal</option><option value="ES">Spain</option><option value="SE">Sweden</option><option value="CH">Switzerland</option><option value="TR">Türkiye</option><option value="GB">United Kingdom</option></select></label>
+            <label>Country
+              <select name="country" autocomplete="country" required aria-describedby="checkout-problem-country"><option value="US">United States</option><option value="AU">Australia</option><option value="AT">Austria</option><option value="BE">Belgium</option><option value="CA">Canada</option><option value="CZ">Czechia</option><option value="DK">Denmark</option><option value="FI">Finland</option><option value="FR">France</option><option value="DE">Germany</option><option value="GR">Greece</option><option value="IE">Ireland</option><option value="IT">Italy</option><option value="JP">Japan</option><option value="NL">Netherlands</option><option value="NO">Norway</option><option value="PL">Poland</option><option value="PT">Portugal</option><option value="ES">Spain</option><option value="SE">Sweden</option><option value="CH">Switzerland</option><option value="TR">Türkiye</option><option value="GB">United Kingdom</option></select>
+              <span id="checkout-problem-country" class="field-problem" aria-hidden="true"></span>
+            </label>
           </fieldset>
           <fieldset>
             <legend>Discount</legend>
@@ -72,15 +110,15 @@ import products from '../data/products.json';
           <p class="checkout-errors" data-payment-error role="alert" tabindex="-1" hidden></p>
           <button type="button" class="button button-secondary" data-retry-payment hidden>Confirm total again</button>
           <p class="checkout-note" data-card-status>Confirm your address to load secure payment options.</p>
-          <div id="aha-card" class="square-field" aria-label="Secure card details"></div>
+          <div id="aha-card" class="square-field" role="group" aria-label="Secure card details"></div>
           <button type="button" class="button pay-button" data-pay-card disabled>Pay securely </button>
           <details class="gift-card-pay" data-gift-card hidden>
             <summary>Pay with a gift card</summary>
-            <div id="aha-gift-card" class="square-field" aria-label="Secure gift card number"></div>
+            <div id="aha-gift-card" class="square-field" role="group" aria-label="Secure gift card number"></div>
             <button type="button" class="button button-secondary pay-button" data-pay-gift-card disabled>Pay with gift card</button>
             <p class="checkout-note">A gift card pays for the whole order. If its balance is lower than the total, pay with a card instead.</p>
           </details>
-          <div class="wallets" data-wallets hidden aria-label="Other secure payment options">
+          <div class="wallets" data-wallets role="group" hidden aria-label="Other secure payment options">
             <p class="label">Or choose another payment option</p>
             <button type="button" class="apple-pay-button" data-apple-pay aria-label="Pay with Apple Pay" hidden><span aria-hidden="true"> Pay</span></button>
             <div id="aha-google-pay"></div>
@@ -91,12 +129,16 @@ import products from '../data/products.json';
       </section>
     </section>
     {products.flatMap(product => product.variants.map(variant => <template data-cart-catalog data-id={variant.id} data-sku={variant.sku} data-size={variant.size} data-slug={product.slug} data-title={`${product.title} — ${product.color}`} data-color={product.color} data-price-cents={product.price*100} data-image={product.gallery[0]!.src} data-image-alt={product.gallery[0]!.alt}></template>))}
-    <noscript><p class="checkout-message">JavaScript is needed to keep a bag and complete secure checkout. <a href="/shop/">Browse the current pieces</a>.</p></noscript>
+    <noscript><p class="checkout-message"><a href="/shop/">Browse the current pieces</a>.</p></noscript>
   </section>
 </Site>
 <script src="../scripts/cart.ts"></script>
 <style>
+  .cart-subtotal:empty { display: none; }
   .checkout-errors { margin-top: 1rem; padding: .8rem 1rem; border-left: 3px solid var(--rose); background: var(--surface); font-size: .86rem; line-height: 1.5; }
-  .checkout-panel :global([aria-invalid="true"]) { border-color: var(--rose); }
+  .checkout-panel :global([aria-invalid="true"]) { border-color: var(--accent-sunken); }
+  .field-problem:empty { display: none; }
+  .field-problem { color: var(--accent-sunken); font-size: .875rem; line-height: 1.5; font-weight: 400; }
+  .checkout-fields { align-items: start; }
   .quote-summary > [hidden] { display: none; }
 </style>

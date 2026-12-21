@@ -104,7 +104,30 @@ export const gallery = [
   },
 ];
 /** Pages that moved, served as permanent redirects (scripts/finalize.mjs writes _redirects). */
-export const moved = [["/manifesto/", "/about/#manifesto"]] as const;
+export const moved = [
+  ["/manifesto/", "/about/#manifesto"],
+  ["/home/", "/"],
+  ["/store/", "/shop/"],
+  ["/collections/all/", "/shop/"],
+  ["/newsletter/", "/updates/"],
+  ["/about-us/", "/about/"],
+  ["/our-story/", "/about/"],
+  ["/story/", "/about/"],
+  ["/pages/about/", "/about/"],
+  ["/pages/about-us/", "/about/"],
+  ["/pages/our-story/", "/about/"],
+  ["/contact-us/", "/contact/"],
+  ["/contactus/", "/contact/"],
+  ["/pages/contact/", "/contact/"],
+  ["/pages/contact-us/", "/contact/"],
+  // These are category paths only. Never send an old product to an unrelated garment.
+  ["/men/t-shirts/", "/shop/?type=tees"],
+  ["/shop/t-shirts/", "/shop/?type=tees"],
+  ["/women/t-shirts/", "/shop/?type=tees"],
+  ["/shop/hoodies-sweatshirts/", "/shop/?q=sweatshirt"],
+  ["/men/hoodies-sweatshirts/", "/shop/?q=sweatshirt"],
+  ["/women/hoodies-sweatshirts/", "/shop/?q=sweatshirt"],
+] as const;
 export const routes = [
   "/",
   "/about/",

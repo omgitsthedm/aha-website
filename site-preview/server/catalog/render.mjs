@@ -7,7 +7,7 @@
 import { imageUrl, imageSrcset } from "./image-urls.mjs";
 import { familyKey, garmentGroup, hoverView, measurementGuide, swatchFor } from "./garments.mjs";
 import { otherColors } from "./merchant-groups.mjs";
-import { recommendationsFor } from "./recommendations.mjs";
+import { collectionLinkFor, recommendationsFor } from "./recommendations.mjs";
 import { documentTitle, productDescription } from "./metadata.mjs";
 import { dropFor, dropNote, dropStage } from "./drops.mjs";
 import { isOffSale } from "./off-sale.mjs";
@@ -43,6 +43,7 @@ export function productCard(product) {
 export function renderProductMain(product, products, { origin, pageScript }) {
   const gallery = product.gallery.slice(0, 4);
   const related = recommendationsFor(product, products);
+  const collectionLink = collectionLinkFor(product, products);
   const swatch = swatchFor(product.color);
   const siblings = otherColors(product, products);
   const drop = dropStage(dropFor(product.slug)) === "released" ? null : dropFor(product.slug);
@@ -62,11 +63,13 @@ export function renderProductMain(product, products, { origin, pageScript }) {
     `<p>${text(product.description)}</p>`,
     `<form class="product-purchase" data-cart-form><div class="size-head"><p class="label">Choose a size</p><a class="text-link size-link" href="#size-guide">Size chart &amp; measurements</a><button type="button" class="text-button fit-open" data-fit-open hidden>Find my size</button></div><div class="size-options" role="radiogroup" aria-label="${attr(`${product.title} size`)}" aria-required="true">`,
     product.variants.map((variant) => `<label><input type="radio" name="size" value="${attr(variant.id)}" data-cart-variant data-size="${attr(variant.size)}" data-sku="${attr(variant.sku)}"><span>${text(variant.size)}</span></label>`).join(""),
-    `</div><label class="quantity-field">Quantity <input data-cart-quantity name="quantity" type="number" min="1" max="10" step="1" value="1" inputmode="numeric"></label><button type="submit" class="button add-to-bag">Add to bag <span aria-hidden="true">+</span></button><button type="submit" class="button button-secondary buy-now" data-buy-now>Buy now </button><button type="button" class="text-button save-piece" data-save="${attr(product.slug)}" aria-pressed="false" hidden>Save for later</button><p class="cart-add-status" data-cart-add-status aria-live="polite"></p><div class="express-pay" data-express hidden><p class="label">Or pay now</p><button type="button" class="apple-pay-button" data-express-apple aria-label="Buy with Apple Pay" hidden><span aria-hidden="true"> Pay</span></button><div id="aha-express-google" data-express-google></div><p class="checkout-note" data-express-status aria-live="polite"></p></div></form>`,
+    `</div><label class="quantity-field">Quantity <input data-cart-quantity name="quantity" type="number" min="1" max="10" step="1" value="1" inputmode="numeric"></label><button type="submit" class="button add-to-bag" disabled>Add to bag <span aria-hidden="true">+</span></button><button type="submit" class="button button-secondary buy-now" data-buy-now disabled>Buy now </button><button type="button" class="text-button save-piece" data-save="${attr(product.slug)}" aria-pressed="false" hidden>Save for later</button><p class="cart-add-status" data-cart-add-status aria-live="polite">If the buttons stay disabled, enable JavaScript and reload this page in your browser.</p><div class="express-pay" data-express hidden><p class="label">Or pay now</p><button type="button" class="apple-pay-button" data-express-apple aria-label="Buy with Apple Pay" hidden><span aria-hidden="true"> Pay</span></button><div id="aha-express-google" data-express-google></div><p class="checkout-note" data-express-status aria-live="polite"></p></div></form>`,
     `<p class="checkout-note">Outside the U.S., shipping is ${text(internationalShippingPrice)} per order to <a href="/shipping/#destinations">these destinations</a>. Import fees may be due on delivery.</p>`,
     `<details open><summary>Fit &amp; fabric</summary><ul class="product-facts"><li>${text(product.fit)}.</li>${product.typeLabel !== "Beanie" ? `<li>${text(product.weightOz)} oz ${text(product.fabricType)}.</li>` : ""}<li>${text(product.composition)}.</li>${product.constructionDetails.map((detail) => `<li>${text(detail)}</li>`).join("")}${product.blank ? `<li>Blank: ${text(product.blank)}.</li>` : ""}<li>${product.typeLabel === "Beanie" ? "Embroidered" : "Printed"} to order in the United States${product.printMethod ? `, ${text(product.printMethod)}` : ""}.</li></ul></details>`,
     `<details><summary>Shipping &amp; returns</summary><p>Made to order. Production usually takes about a week; transit time depends on the destination.</p><p>Need an exchange or refund? Absolutely. Contact us within 30 days of delivery and we’ll help. No return shipment is required for an approved request.</p><p><a href="/shipping/">Shipping details</a> · <a href="/returns/">Exchanges &amp; refunds</a></p></details>`,
-    `<details><summary>Care</summary><p>Follow the label on your garment. Where permitted, wash cold and inside out. Do not iron directly on the ${product.typeLabel === "Beanie" ? "embroidery" : "print"}.</p></details></div></section>`,
+    `<details><summary>Care</summary><p>Follow the label on your garment. Where permitted, wash cold and inside out. Do not iron directly on the ${product.typeLabel === "Beanie" ? "embroidery" : "print"}.</p></details>`,
+    collectionLink ? `<a class="text-link" href="${attr(collectionLink.href)}">${text(collectionLink.label)}</a>` : "",
+    `</div></section>`,
     measurementGuide(product),
     `<section class="shell section reviews" id="reviews" aria-labelledby="reviews-title" data-reviews="${attr(product.slug)}" hidden><p class="label">From people who bought it</p><h2 id="reviews-title">Reviews.</h2><p class="reviews-summary" data-review-summary></p><ul class="review-list" data-review-list></ul></section>`,
     related.length >= 2 ? `<section class="section shell"><div class="section-header"><h2>More pieces.</h2><a href="/shop/" class="text-link">Shop all </a></div><div class="product-grid related-products">${related.map(productCard).join("")}</div></section>` : "",

@@ -5,6 +5,7 @@ import { productionDeadline } from "../orders/deadlines.mjs";
 // name and city are shown; no email or street address leaves the database.
 
 import { AHA_FULFILLMENT_CATALOG } from "../fulfillment/catalog.mjs";
+import { supplierPaused } from "../orders/supplier-pause.mjs";
 
 const ATTENTION_STATES = new Set(["held", "attention", "uncertain"]);
 const SHIPPED_STATES = new Set(["shipped"]);
@@ -17,7 +18,15 @@ export function orderFlags(order, now = Date.now()) {
   if (order.last_error_code === "fulfillment_missing") return [{ code: "fulfillment_missing", message: "Payment is complete but fulfillment has no order. Check the supplier hold and Square event; do not charge again." }];
   const flags = [];
   const deadline = order.provider_expected_at || productionDeadline(order.payment_created_at || order.created_at);
-  if (ATTENTION_STATES.has(order.state)) flags.push({ code: order.state, message: order.state === "uncertain" ? "Apliiq didn't confirm this order. Check the Apliiq dashboard before anything else; never resubmit blindly." : "Held for review. Open the order in Square and Apliiq." });
+  if (ATTENTION_STATES.has(order.state)) {
+    const canceled = ['cancelled', 'canceled'].includes(String(order.provider_status).trim().toLowerCase());
+    const message = canceled ? "Apliiq reported a cancellation. Check the affected items, supplier credit and Square refund separately before taking action."
+      : order.state === "uncertain" ? "Apliiq didn't confirm this order. Check the Apliiq dashboard before anything else; never resubmit blindly."
+        : "Held for review. Open the order in Square and Apliiq.";
+    flags.push({ code: order.state, message });
+  } else if (supplierPaused(order)) {
+    flags.push({ code: "supplier_paused", message: "Apliiq paused this order. Check the existing order for a supplier issue. Do not resubmit or charge the customer again." });
+  }
   if (order.last_error_code && !ATTENTION_STATES.has(order.state)) flags.push({ code: "error", message: `Last problem: ${order.last_error_code}.` });
   if (!SHIPPED_STATES.has(order.state) && deadline && now > new Date(deadline).getTime()) flags.push({ code: "stuck", message: "Past its estimated production date. Check garment availability and artwork with the supplier." });
   if (order.refund_state && order.refund_state !== "none") flags.push({code:"refund",message:`Refund: ${order.refund_state}. ${order.apliiq_order_id ? "Confirm cancellation or a remedy with the supplier; a refund does not cancel production." : "Keep production held until reviewed."}`});
@@ -63,7 +72,8 @@ export async function listOrders(db, { limit = 100 } = {}) {
 
 export async function overview(db) {
   const { ids: reviewed, counts: orders } = await reviewedFailedPayments(db);
-  const pending = await db.sql`SELECT state,provider_expected_at,payment_created_at,created_at FROM aha_fulfillment_orders WHERE state NOT IN ('ignored','shipped','held','attention','uncertain') AND provider_expected_at IS NULL`;
+  const pending = (await db.sql`SELECT state,provider_status,provider_expected_at,payment_created_at,created_at FROM aha_fulfillment_orders WHERE state NOT IN ('ignored','shipped','held','attention','uncertain') AND provider_expected_at IS NULL`)
+    .filter(row => !supplierPaused(row));
   const overdue = pending.filter(row => {const deadline=productionDeadline(row.payment_created_at || row.created_at);return deadline && new Date(deadline).getTime()<Date.now();}).length;
   const [missing] = await db.sql`
     SELECT count(*) FILTER (WHERE c.created_at > now() - interval '1 day') AS today,

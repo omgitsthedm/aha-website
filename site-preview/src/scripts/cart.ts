@@ -9,7 +9,7 @@ const PENDING_PAYMENT_KEY = "aha-pending-payment-v1";
 const EXPRESS_PENDING_KEY = "aha-pending-express-v1";
 const PAYMENT_REVISION_KEY = "aha-payment-revision-v1";
 const COMPLETED_ORDER_KEY = "aha-completed-orders-v1";
-export const CASH_APP_RESUME_KEY = "aha-cash-app-resume-v1";
+const CASH_APP_RESUME_KEY = "aha-cash-app-resume-v1";
 export const MAX_QUANTITY = 10;
 const MONEY = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 let volatileCart: Array<{ variationId: string; quantity: number }> | null = null;
@@ -97,12 +97,22 @@ export function normalize(lines: unknown[], catalogue: CatalogLine[]): CartLine[
   return [...clean.values()];
 }
 export function readCart(catalogue: CatalogLine[]) { return normalize(safeRead(), catalogue); }
+// A successful write must survive navigation. A few browsers silently ignore
+// writes. Keep a failed selection in this document until a verified retry.
+let unsaved = false;
+function saveBag() {
+  try {
+    const value = JSON.stringify(volatileCart);
+    localStorage.setItem(STORAGE_KEY, value);
+    return localStorage.getItem(STORAGE_KEY) === value;
+  } catch { return false; }
+}
 export function writeCart(lines: CartLine[]) {
-  volatileCart = lines.map(({ variationId, quantity }) => ({ variationId, quantity }));
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(lines.map(({ variationId, quantity }) => ({ variationId, quantity })))); } catch { /* Storage can be unavailable. */ }
+  volatileCart = checkoutItems(lines);
+  unsaved = !saveBag() && lines.length > 0;
   document.dispatchEvent(new CustomEvent("aha:cart", { detail: { lines } }));
 }
-function count(lines: CartLine[]) { return lines.reduce((total, line) => total + line.quantity, 0); }
+export function count(lines: CartLine[]) { return lines.reduce((total, line) => total + line.quantity, 0); }
 export function displayAmount(cents: number) { return MONEY.format(cents / 100); }
 export function freshKey() { return crypto.randomUUID(); }
 export type PurchaseSummary = { currency: string; subtotalAmount: number; shippingAmount: number; taxAmount: number; totalAmount: number; items: Array<{ id: string; name: string; unitAmount: number; quantity: number }> };
@@ -155,7 +165,7 @@ export async function clearPending(checkoutId: string) {
 }
 window.addEventListener("storage", (event) => {
   if (event.key === PENDING_PAYMENT_KEY || event.key === EXPRESS_PENDING_KEY) volatilePending = null;
-  if (event.key === STORAGE_KEY) { volatileCart = null; document.dispatchEvent(new CustomEvent("aha:cart", { detail: { lines: readCart(activeCatalogue()) } })); }
+  if (event.key === STORAGE_KEY && !unsaved) { volatileCart = null; document.dispatchEvent(new CustomEvent("aha:cart", { detail: { lines: readCart(activeCatalogue()) } })); }
 });
 export function paymentFailureMessage(code?: string) {
   const messages: Record<string, string> = {
@@ -212,61 +222,6 @@ export function updateCartLinks(lines: CartLine[]) {
   });
 }
 export function activeCatalogue(): CatalogLine[] { return catalogueFrom(document); }
-
-function bumpCount() {
-  queryAll<HTMLElement>(document, "[data-cart-count]").forEach((node) => { node.classList.remove("is-bumped"); void node.offsetWidth; node.classList.add("is-bumped"); });
-}
-
-function initAddForms() {
-  queryAll<HTMLFormElement>(document, "[data-cart-form]").forEach((form) => {
-    const variants = queryAll<HTMLInputElement>(form, "[data-cart-variant]");
-    // A sole available option is information, not a decision the shopper needs
-    // to repeat. Apparel with several fits remains intentionally unselected.
-    // The change event lets tracking record the piece as viewed and the wallets
-    // start, whichever module's DOMContentLoaded work ran first.
-    if (variants.length === 1 && !variants[0]!.checked) { variants[0]!.checked = true; variants[0]!.dispatchEvent(new Event("change", { bubbles: true })); }
-    const status = query<HTMLElement>(form, "[data-cart-add-status]");
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const buyNow = (event as SubmitEvent).submitter?.hasAttribute("data-buy-now") ?? false;
-      const selected = query<HTMLInputElement>(form, "[data-cart-variant]:checked");
-      const quantity = Number(query<HTMLInputElement>(form, "[data-cart-quantity]")?.value);
-      if (!selected) {
-        if (status) status.textContent = "Choose a size before adding this piece.";
-        query<HTMLElement>(form, "[data-cart-variant]")?.focus();
-        return;
-      }
-      if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
-        if (status) status.textContent = "Choose a quantity from 1 to 10.";
-        return;
-      }
-      const catalogue = activeCatalogue();
-      const item = catalogue.find((entry) => entry.id === selected.value);
-      if (!item) { if (status) status.textContent = "This size is unavailable. Refresh and try again."; return; }
-      const current = readCart(catalogue);
-      const previous = current.find((line) => line.variationId === item.id);
-      const available = MAX_QUANTITY - (previous?.quantity || 0);
-      if (available < 1) { if (status) status.textContent = "This size already has the maximum quantity in your bag."; return; }
-      const next = previous
-        ? current.map((line) => line.variationId === item.id ? { ...line, quantity: line.quantity + Math.min(quantity, available) } : line)
-        : [...current, { ...item, variationId: item.id, quantity: Math.min(quantity, available) }];
-      writeCart(next);
-      updateCartLinks(next);
-      bumpCount();
-      document.dispatchEvent(new CustomEvent("aha:cart-added", { detail: { id: item.id, name: item.title, size: item.size, color: item.color, price: item.priceCents / 100, quantity: Math.min(quantity, available) } }));
-      if (status) {
-        const link = document.createElement("a");
-        link.href = "/checkout/";
-        link.textContent = "View bag and checkout";
-        status.replaceChildren(`${item.title}, ${item.size}, added. `, link, ".");
-      }
-      const added = Math.min(quantity, available);
-      // Buy now goes straight to checkout, where the browser can fill in saved details.
-      if (buyNow) { location.href = "/checkout/"; return; }
-      document.dispatchEvent(new CustomEvent("aha:bag-added", { detail: { title: item.title, size: item.size, image: item.image, added, lineCents: item.priceCents * added, items: count(next), subtotalCents: next.reduce((sum, line) => sum + line.priceCents * line.quantity, 0) } }));
-    });
-  });
-}
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<{ response: Response; data: T | null }> {
   const response = await fetch(url, init);
@@ -333,8 +288,7 @@ export function disable(root: ParentNode, selector: string, value: boolean) { qu
 // something.
 async function syncCatalogue(fresh = false) {
   const known = new Set(catalogueFrom(document).map((line) => line.id));
-  const stored = safeRead().map((line) => (line && typeof line === "object" ? (line as { variationId?: unknown }).variationId : null)).filter((id): id is string => typeof id === "string");
-  const needed = stored.length > 0 || Boolean(query(document, "[data-cart-form], [data-checkout-page]")) || new URLSearchParams(location.search).has("products");
+  const needed = safeRead().length > 0 || Boolean(query(document, "[data-cart-form], [data-checkout-page]")) || new URLSearchParams(location.search).has("products");
   if (!needed) return;
   const state = await catalogState({ fresh });
   const removed = new Set(state.retiredVariations);
@@ -499,26 +453,44 @@ function initExpress() {
   if (saved) { box.hidden = false; say("Checking your last wallet payment…", true); if (!bag) void follow(saved); } else changed();
 }
 
-// "Back to your bag" in the bag-reminder email: ?bag=VARIATION:QTY,… puts those
-// lines in this browser's bag (on any device), then leaves the address bar clean.
-function restoreBagLink() {
-  const bag = new URLSearchParams(location.search).get("bag");
-  if (!bag) return;
-  const catalogue = activeCatalogue();
-  const wanted = bag.split(",").slice(0, 20).map((entry) => { const [variationId = "", quantity] = entry.split(":"); return { variationId, quantity: Number(quantity) || 1 }; });
-  writeCart(normalize([...readCart(catalogue).filter((line) => !wanted.some((entry) => entry.variationId === line.variationId)), ...wanted], catalogue));
-  const url = new URL(location.href);
-  url.searchParams.delete("bag");
-  history.replaceState(history.state, "", url);
+// Never send someone to an empty checkout or attempt a payment without the
+// durable payment lock. The optional, manually copied link uses the existing
+// reminder format. It contains only the catalog selections, never form data.
+export function readyForCheckout() {
+  if (!unsaved) return true;
+  if (saveBag()) { unsaved = false; return true; }
+  const dialog = query<HTMLDialogElement>(document, "#save-bag")!;
+  const link = query<HTMLInputElement>(dialog, "input")!;
+  const lines = readCart(activeCatalogue());
+  // Keep manually copied links short. Never offer a partial bag.
+  link.parentElement!.hidden = !lines.length || lines.length > 20;
+  link.value = link.parentElement!.hidden ? "" : location.origin + "/checkout/?bag=" + lines.map(l => l.variationId + ":" + l.quantity).join(",");
+  link.hidden = true;
+  link.onfocus = () => link.select();
+  const copy = query<HTMLButtonElement>(dialog, "button")!;
+  copy.textContent = "Copy bag link";
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(link.value); copy.textContent = "Link copied"; }
+    catch { link.hidden = false; link.focus(); link.select(); copy.textContent = "Select Copy to finish"; }
+  };
+  const retry = query<HTMLButtonElement>(dialog, "[autofocus]")!;
+  const warning = query<HTMLElement>(dialog, "[role=status]")!;
+  warning.hidden = true;
+  retry.onclick = () => {
+    if (!saveBag()) { warning.hidden = false; return; }
+    unsaved = false;
+    dialog.close();
+    if (!query(document, "[data-checkout-page]")) location.href = "/checkout/";
+  };
+  dialog.showModal();
+  return false;
 }
 
 async function init() {
-  initAddForms();
   // Product-page extras (photo viewer, quick-add bar, bag card) load only where
   // there is something to buy, so the checkout page parses less script.
   const extras = query(document, "[data-cart-form]") ? import("./product-extras") : null;
   void extras?.then((module) => module.initProductExtras());
-  restoreBagLink();
   updateCartLinks(readCart(activeCatalogue()));
   // The bag and payment form load only on the checkout page, so product and
   // shop pages parse none of that script. It must be ready before the catalog

@@ -1,3 +1,5 @@
+import { PAUSED_STATUSES, SUBMITTED_STATES } from "../orders/supplier-pause.mjs";
+
 function json(value, fallback) {
   if (value === null || value === undefined) return fallback;
   if (typeof value !== "string") return value;
@@ -34,10 +36,20 @@ export function createNotificationRepository(db) {
       `;
       return (await db.sql`
         WITH candidates AS (
-          SELECT id FROM aha_order_notifications
+          SELECT id FROM aha_order_notifications n
           WHERE ((state = 'pending' AND next_attempt_at <= now())
                  OR (state = 'sending' AND lease_expires_at < now() AND attempt_count < 5))
             AND NOT (attempt_count > 0 AND first_attempt_at < now() - interval '23 hours')
+            -- Only park a first attempt. Keep the original dedupe key and
+            -- retry limits, and recheck the stage on dispatch after release.
+            AND NOT EXISTS (
+              SELECT 1 FROM aha_fulfillment_orders f
+              WHERE n.kind='order_progress' AND n.attempt_count=0 AND n.state='pending'
+                AND n.payload_json->>'stage' IN ('accepted','creating','ready')
+                AND f.square_order_id=split_part(n.dedupe_key,':',1)
+                AND f.state=ANY(${SUBMITTED_STATES}::text[])
+                AND lower(trim(f.provider_status))=ANY(${PAUSED_STATUSES}::text[])
+            )
           ORDER BY CASE WHEN kind IN ('order_confirmed', 'order_shipped', 'order_progress', 'support_request') THEN 0 ELSE 1 END, created_at ASC
           FOR UPDATE SKIP LOCKED
           LIMIT ${limit}

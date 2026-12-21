@@ -3,12 +3,12 @@
 // share image, for search, Instagram and ad links. Same order and copy as the shop.
 import Site from '../../layouts/Site.astro';
 import ProductCard from '../../components/ProductCard.astro';
-import ProductImage from '../../components/ProductImage.astro';
+import CampaignRow from '../../components/CampaignRow.astro';
 import MotionImage from '../../components/MotionImage.astro';
-import { photographedProduct } from '../../data/photography';
+import { campaignRow, photographedProduct } from '../../data/photography';
 import { motionFor } from '../../data/motion';
 import { campaignProducts, collectionCopy, collectionSlug, collectionsInOrder } from '../../data/collections';
-import { allOffSale, isOffSale } from '../../../server/catalog/off-sale.mjs';
+import { allOffSale } from '../../../server/catalog/off-sale.mjs';
 export function getStaticPaths() {
   return collectionsInOrder().filter(([, pieces]) => pieces.length).map(([name, pieces]) => ({ params: { collection: collectionSlug(name) }, props: { name, pieces } }));
 }
@@ -24,6 +24,7 @@ const copy = collectionCopy(name);
 const offSale = allOffSale(pieces);
 const from = Math.min(...pieces.map((product) => product.price));
 const campaign = photographed.flatMap((product) => product.campaign.map((shot) => ({ shot, product }))).slice(0, 6);
+const rows = [campaign.slice(0, 3), campaign.slice(3)].filter(row => row.length).map(campaignRow);
 const heroSizes = '(max-width: 760px) calc(100vw - 40px), 50vw';
 const schema = {
   '@context': 'https://schema.org', '@type': 'CollectionPage', name: `${name} collection`, url: `${origin}/shop/${slug}/`, description: copy,
@@ -49,9 +50,9 @@ const schema = {
     <div class="product-grid">{pieces.map((product) => <ProductCard product={product} />)}</div>
     <p class="checkout-note" data-collection-empty hidden={!offSale}>These pieces aren’t available right now. <a href="/shop/">See what’s in the shop </a></p>
   </section>
-  <section class="section shell campaign-set" aria-labelledby="campaign-title">
+  <section class="section shell campaign-set" data-look-set hidden={allOffSale(campaign.map(({ product }) => product))} aria-labelledby="campaign-title">
     <div class="section-header"><h2 id="campaign-title">See how it’s worn.</h2><a class="text-link" href="/lookbook/">The full lookbook </a></div>
-    <div class="campaign-grid">{campaign.map(({ shot, product }) => <figure data-product-set={product.slug} data-off-sale={isOffSale(product.slug) ? product.slug : undefined} hidden={isOffSale(product.slug)}><ProductImage image={shot} sizes="(max-width: 760px) 100vw, 33vw" /><a class="look-chip" href={`/shop/${product.slug}/`} aria-label={`Shop ${product.title} — ${product.color}`}>Shop </a><figcaption>{product.color} / {product.campaignSetting}</figcaption></figure>)}</div>
+    {rows.map(row => <CampaignRow row={row} />)}
   </section>
   <script type="application/ld+json" set:html={JSON.stringify(schema).replace(/</g, '\\u003c')} />
 </Site>

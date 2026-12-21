@@ -45,8 +45,12 @@ async function replaceSaved(db, customerId, slugs) {
 
 async function ordersFor(db, env, customerId) {
   const rows = await db.sql`
-    SELECT o.square_order_id, COALESCE(f.state, CASE WHEN c.state = 'completed' THEN 'paid' END) AS state, f.apliiq_order_id, f.apliiq_payload, COALESCE(f.submitted_items, c.cart_json) AS submitted_items, f.tracking, COALESCE(f.payment_created_at, c.updated_at) AS payment_created_at, f.created_at
+    SELECT o.square_order_id, COALESCE(f.state, CASE WHEN c.state = 'completed' THEN 'paid' END) AS state,
+      f.provider_status, f.provider_expected_at, f.delivered_at, m.refund_state, m.dispute_state, m.cancellation_state,
+      f.apliiq_order_id, f.apliiq_payload, COALESCE(f.submitted_items, c.cart_json) AS submitted_items,
+      f.tracking, COALESCE(f.payment_created_at, c.updated_at) AS payment_created_at, f.created_at
     FROM aha_customer_orders o LEFT JOIN aha_fulfillment_orders f ON f.square_order_id = o.square_order_id
+    LEFT JOIN aha_order_financials m ON m.square_order_id = o.square_order_id
     LEFT JOIN aha_checkout_sessions c ON c.square_order_id = o.square_order_id AND c.state = 'completed'
     WHERE o.customer_id = ${customerId} ORDER BY o.linked_at DESC LIMIT 50`;
   return rows.map((row) => {

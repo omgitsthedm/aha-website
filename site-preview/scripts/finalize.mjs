@@ -44,6 +44,20 @@ async function walk(dir, prefix = "") {
     }
   }
 }
+// Some clients fetch these conventional URLs without reading the page head.
+// Package the approved 32px PNG in an ICO container without re-encoding it.
+const icon = await readFile(new URL("brand/favicon-32.png", dist));
+const entry = Buffer.from([
+  0, 0, 1, 0, 1, 0, // ICONDIR, one image
+  32, 32, 0, 0, 1, 0, 32, 0, // dimensions, palette, planes, bit depth
+  0, 0, 0, 0, 22, 0, 0, 0, // byte length and image offset
+]);
+entry.writeUInt32LE(icon.length, 14);
+await writeFile(new URL("favicon.ico", dist), Buffer.concat([entry, icon]));
+await writeFile(new URL("favicon-32x32.png", dist), icon);
+const touchIcon = await readFile(new URL("brand/apple-touch-icon.png", dist));
+for (const path of ["apple-touch-icon.png", "apple-touch-icon-precomposed.png"])
+  await writeFile(new URL(path, dist), touchIcon);
 await writeFeeds(dist,origin);
 await walk(dist);
 const csp = contentSecurityPolicy({ approved, scriptHashes });

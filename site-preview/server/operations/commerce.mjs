@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { commerceConfiguration } from "./commerce-config.mjs";
 import { createResendGateway } from "../notifications/resend.mjs";
 import { ownerReportConfig, SITE_URL } from "./runtime.mjs";
+import { PAUSED_STATUSES, SUBMITTED_STATES } from "../orders/supplier-pause.mjs";
 
 const MINUTE = 60_000;
 const problem = (code, count = 1) => ({ code, count: Number(count) });
@@ -16,7 +17,8 @@ export async function commerceHealth({ db, env, now = () => new Date(), checkMon
     SELECT
       count(*) FILTER (WHERE f.square_order_id IS NULL AND c.updated_at < now() - interval '15 minutes')::int AS fulfillment_missing,
       count(*) FILTER (WHERE (n.id IS NULL OR n.state <> 'sent' OR n.provider_message_id IS NULL) AND c.updated_at < now() - interval '15 minutes')::int AS receipt_missing,
-      count(*) FILTER (WHERE f.state IN ('attention', 'held', 'uncertain'))::int AS fulfillment_attention
+      count(*) FILTER (WHERE f.state IN ('attention', 'held', 'uncertain')
+        OR (f.state=ANY(${SUBMITTED_STATES}::text[]) AND lower(trim(f.provider_status))=ANY(${PAUSED_STATUSES}::text[])))::int AS fulfillment_attention
     FROM aha_checkout_sessions c
     LEFT JOIN aha_fulfillment_orders f ON f.square_order_id = c.square_order_id
     LEFT JOIN LATERAL (SELECT * FROM aha_order_notifications nr WHERE nr.kind='order_confirmed'
@@ -62,7 +64,14 @@ export async function commerceHealth({ db, env, now = () => new Date(), checkMon
       FROM aha_shipment_tracking t JOIN aha_fulfillment_orders f USING(square_order_id)`;
     if(tracking?.pending) problems.push(problem('carrier_tracking_needs_attention',tracking.pending));
   }
-  const [progress]=await db.sql`SELECT count(*)::int AS count FROM aha_order_notifications WHERE kind='order_progress' AND state<>'sent' AND created_at<now()-interval '30 minutes'`;
+  // A never-attempted progress update parked for a supplier pause is already
+  // covered by fulfillment_attention. Do count failed sends and delay notices.
+  const [progress]=await db.sql`SELECT count(*)::int AS count FROM aha_order_notifications n
+    WHERE n.kind='order_progress' AND n.state<>'sent' AND n.created_at<now()-interval '30 minutes'
+      AND NOT EXISTS (SELECT 1 FROM aha_fulfillment_orders f
+        WHERE n.attempt_count=0 AND n.state='pending' AND n.payload_json->>'stage' IN ('accepted','creating','ready')
+        AND f.square_order_id=split_part(n.dedupe_key,':',1)
+        AND f.state=ANY(${SUBMITTED_STATES}::text[]) AND lower(trim(f.provider_status))=ANY(${PAUSED_STATUSES}::text[]))`;
   if(progress?.count) problems.push(problem('order_progress_email_unsent',progress.count));
   // Callback metadata may arrive before the outbox's send response. Join only
   // on the returned provider ID, never an email address or unverified payload.

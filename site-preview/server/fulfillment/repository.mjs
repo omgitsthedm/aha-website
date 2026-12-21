@@ -1,3 +1,5 @@
+import { PAUSED_STATUSES, SUBMITTED_STATES } from "../orders/supplier-pause.mjs";
+
 function asJson(value, fallback) {
   if (value === null || value === undefined) return fallback;
   if (typeof value === "string") {
@@ -155,8 +157,10 @@ export function createNetlifyRepository(db) {
         last_error_code = 'square_revalidation_retry', updated_at = now()
         WHERE square_order_id = ${squareOrderId} AND state = 'queued'`;
     },
-    async saveProviderObservation(squareOrderId, expectedAt, requirements) {
+    async saveProviderObservation(squareOrderId, expectedAt, requirements, providerStatus = null) {
       await db.sql`UPDATE aha_fulfillment_orders SET provider_expected_at = COALESCE(${expectedAt}, provider_expected_at),
+        provider_status = CASE WHEN state=ANY(${SUBMITTED_STATES}::text[])
+          THEN COALESCE(${providerStatus}, provider_status) ELSE provider_status END,
         provider_checked_at = now(), provider_requirements = ${JSON.stringify(requirements)}
         WHERE square_order_id = ${squareOrderId}`;
     },
@@ -263,6 +267,7 @@ export function createNetlifyRepository(db) {
         SELECT square_order_id, state, last_error_code, apliiq_order_id, provider_status
         FROM aha_fulfillment_orders
         WHERE state IN ('held', 'attention', 'uncertain', 'submitted_accepted') OR last_error_code IS NOT NULL
+          OR (state=ANY(${SUBMITTED_STATES}::text[]) AND lower(trim(provider_status))=ANY(${PAUSED_STATUSES}::text[]))
         ORDER BY updated_at DESC LIMIT 20
       `).map((row) => ({
         orderId: row.square_order_id,

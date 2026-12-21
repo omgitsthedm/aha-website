@@ -67,7 +67,21 @@ test('Google and Meta feeds enumerate each approved variant with garment imagery
    const item=itemsById.get(variant.id);
    assert.ok(item,variant.id);
    assert.ok(item.includes(`<g:item_group_id>${merchantGroupId(product)}</g:item_group_id>`));
-   assert.ok(item.includes(`<g:title>${product.title} — ${product.color} — ${variant.size}</g:title>`));
+   const originalTitle = `${product.title} — ${product.color} — ${variant.size}`;
+   if (name === 'google.xml') {
+    const expectedTitle = product.slug === 'insomniac-ss4500-black'
+     ? `Black Graphic Hoodie with Back Print — Insomniac — ${variant.size}`
+     : originalTitle;
+    assert.ok(expectedTitle.length > 0 && expectedTitle.length <= 150);
+    assert.doesNotMatch(item, /<g:(?:title|description)>/);
+    for (const [field, text] of [['title', expectedTitle], ['description', product.description]]) {
+     assert.equal(item.split(`<g:structured_${field}>`).length, 2);
+     assert.ok(item.includes(`<g:structured_${field}><g:digital_source_type>trained_algorithmic_media</g:digital_source_type><g:content>${xmlEscape(text)}</g:content></g:structured_${field}>`));
+    }
+   } else {
+    assert.ok(item.includes(`<g:title>${xmlEscape(originalTitle)}</g:title>`));
+    assert.ok(item.includes(`<g:description>${xmlEscape(product.description)}</g:description>`));
+   }
    assert.ok(item.includes(`<g:color>${product.color}</g:color>`));
    assert.ok(item.includes(`<g:product_type>${xmlEscape(product.feed.productType)}</g:product_type>`));
    assert.ok(item.includes(`<g:size>${variant.size}</g:size>`));
@@ -116,4 +130,22 @@ test('Google can identify the actual garment choices and size-specific finished 
   const single = feedXml([{ ...crop, variants: [crop.variants[0]], sizeGuide: [] }], 'https://afterhoursagenda.com');
   assert.doesNotMatch(single, /<g:variant_option>|<g:item_group_title>|<g:product_detail>/);
   assert.doesNotMatch(feedXml(catalog, 'https://afterhoursagenda.com', 'meta'), /<g:variant_option>|<g:product_detail>/);
+});
+
+test('the discovery trial links only to existing collections with another active piece', async () => {
+ const { collectionLinkFor } = await import('../server/catalog/recommendations.mjs');
+ const { onSale } = await import('../server/catalog/off-sale.mjs');
+ const routes = new Map([['Mighty Mick’s', 'mighty-micks'], ['The City', 'the-city'], ['Yikes!', 'yikes']]);
+ const current = onSale(products);
+ for (const product of products) {
+  const link = collectionLinkFor(product, products);
+  const trial = routes.get(product.collection);
+  const eligible = trial && current.includes(product) && current.some(p => p !== product && p.collection === product.collection);
+  assert.equal(collectionLinkFor(product, [product]), null);
+  if (!eligible) { assert.equal(link, null); continue; }
+  assert.equal(link.href, `/shop/${trial}/`);
+  assert.ok(link.label.includes(product.collection));
+  const target = await readFile(new URL(`../dist${link.href}index.html`, import.meta.url), 'utf8');
+  assert.ok(target.includes(`/shop/${product.slug}/`));
+ }
 });

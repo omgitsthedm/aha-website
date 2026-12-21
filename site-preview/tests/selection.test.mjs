@@ -33,3 +33,34 @@ test('recovery page remains outside the sitemap and explicitly tells crawlers no
   const sitemap = await readFile(new URL('../dist/sitemap.xml', import.meta.url), 'utf8');
   assert.ok(!sitemap.includes('/checkout'));
 });
+
+test('a reminder restores declared counts only and cannot turn a malformed line into one unit', () => {
+  const id = variants[0].id;
+  for (const bad of [id, id + ':', id + ':0', id + ':-3', id + ':1.4', id + ':1e0', id + ':3:2', id + ':11', variants[0].sku + ':1']) {
+    const result = recoverSelection('?bag=' + bad, variants);
+    assert.deepEqual(result.lines, []);
+    assert.equal(result.incomplete, true);
+  }
+  const partial = recoverSelection('?bag=' + id + ':2,unknown:3,' + id + ':2', variants);
+  assert.equal(partial.incomplete, true);
+  assert.deepEqual(partial.lines.map(v => [v.id, v.quantity]), [[id, 2]]);
+});
+
+test('repeated keys and mixed bag sources never combine orders', () => {
+  const id = variants[0].id;
+  for (const [a, b] of [['products', 'products'], ['bag', 'bag'], ['products', 'bag'], ['bag', 'products']]) {
+    const result = recoverSelection('?' + a + '=' + id + ':1&' + b + '=' + id + ':1', variants);
+    assert.deepEqual(result.lines, []);
+    assert.equal(result.incomplete, true);
+  }
+  assert.equal(recoverSelection('?utm_source=instagram', variants).incomplete, false);
+  assert.deepEqual(recoverSelection('?bag=' + 'x'.repeat(8193), variants).lines, []);
+});
+
+test('a valid reminder may include every purchased size without truncation at the twentieth line', () => {
+  const expected = variants.map((v, i) => [v.id, 1 + i % 10]);
+  const result = recoverSelection('?bag=' + expected.map(row => row.join(':')).join(','), variants);
+  assert.ok(expected.length > 20);
+  assert.equal(result.incomplete, false);
+  assert.deepEqual(result.lines.map(v => [v.id, v.quantity]), expected);
+});

@@ -695,6 +695,13 @@ select:focus-visible {
 .brief-form {
   margin-top: 28px;
 }
+.brief-form .actions {
+  gap: 8px 16px;
+}
+.brief-panel #form-status {
+  scroll-margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
 .field {
   margin-top: 22px;
 }
@@ -1286,3 +1293,47 @@ h1,h2,h3{text-wrap:balance}p,li,figcaption{text-wrap:pretty}
 .review-rating{display:flex;flex-wrap:wrap;gap:8px;border:0;margin:0;padding:0}.review-rating legend{font-weight:700;font-size:.92rem;margin-bottom:8px}.review-rating label{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--control);font-weight:400;cursor:pointer}.review-rating input{accent-color:var(--accent)}.review-rating label:has(input:checked){border-color:var(--ink);font-weight:700}
 .review-form .button{justify-self:start}.review-status{min-height:1.5em;margin:0}
 .unsubscribe-panel{padding-bottom:60px}.unsubscribe-status{min-height:1.5em;font-weight:700}
+
+/* In a shallow product view, let the header scroll away so it cannot hide sizes. */
+@media (max-height:420px) {
+  .has-buy-bar .site-header-bar{position:static}
+  .has-buy-bar .product-purchase{
+    padding-left:max(0px,calc(env(safe-area-inset-left) - 4.4vw));
+    padding-right:max(0px,calc(env(safe-area-inset-right) - 4.4vw));
+  }
+}
+
+/* Keep the confirmation, close control and payment link accessible in landscape. */
+@media (max-height:540px) {
+  .bag-panel{
+    z-index:101;
+    bottom:0;
+    max-height:100vh;
+    max-height:100dvh;
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    gap:.4rem 1.5rem;
+    padding-block:.5rem calc(.5rem + env(safe-area-inset-bottom));
+  }
+  .bag-panel .text-button{min-height:44px}
+  .bag-panel,.buy-bar{
+    padding-left:max(20px,4.4vw,env(safe-area-inset-left));
+    padding-right:max(20px,4.4vw,env(safe-area-inset-right));
+  }
+}
+@media (min-width:520px) and (max-height:540px) {
+  .bag-panel{width:min(100%,760px);right:0;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .bag-panel-head{grid-column:1/-1;border-bottom:1px solid var(--line)}
+  .bag-panel-item{grid-area:2/1/4/2}
+  .bag-panel-total{grid-area:2/2;padding-top:0;border-top:0;align-items:center}
+  .bag-panel-arrival{grid-area:4/1;align-self:center}
+  .bag-panel-checkout{grid-area:3/2}
+  .bag-panel .text-button{grid-area:4/2}
+}
+
+@media (min-width:520px) and (max-width:760px) and (max-height:420px) {
+  .product-purchase{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:.75rem}
+  .product-purchase>*{grid-column:1/-1}
+  .product-purchase .add-to-bag{grid-column:1;margin-top:.75rem}
+  .product-purchase .buy-now{grid-column:2;margin-top:.75rem}
+}

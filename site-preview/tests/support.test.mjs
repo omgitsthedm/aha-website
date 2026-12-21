@@ -181,3 +181,78 @@ test("directory mentions, sponsorships and customer requests remain actionable",
     assert.equal(deps.cases.length, 1);
   }
 });
+
+const pitch = "We created a custom preview for you at https://example.org/demo. We can print your logo on gifts at the team rate.";
+
+test("linked mockup offers cannot open false overdue cases or use a customer's quota", async () => {
+  for (const message of [pitch, pitch + " We can help with your gifts.", "Made a page just for you\nWWW.EXAMPLE.ORG/demo\nYour team price is online. WE CAN MAKE bags with your logo."]) {
+    const deps = fixture();
+    const values = await securedInput(deps, { ...input, topic: "order", reference: "", message });
+    const queries = deps.queried.length;
+    const response = await handleSupport(request(values), deps);
+    assert.equal(response.status, 422);
+    const body = await response.json();
+    assert.equal(body.ok, undefined);
+    assert.match(body.error, /remove the link.*email/i);
+    assert.equal(deps.queried.length, queries);
+    assert.equal(deps.cases.length, 0);
+    assert.equal(deps.sent.length, 0);
+    const corrected = await handleSupport(request({ ...values, message: "Has my package shipped?" }), deps);
+    assert.equal(corrected.status, 200);
+    assert.equal(deps.cases.length, 1);
+  }
+});
+
+test("order references, support questions and ordinary links remain eligible for a real case", async () => {
+  for (const fields of [
+    { reference: "ORDER-34", message: pitch },
+    { topic: "accessibility", message: pitch },
+    { topic: "returns", message: pitch },
+    { topic: "product", message: pitch },
+    { topic: "general", message: pitch },
+    { message: "Is this a scam? " + pitch },
+    { message: "I ordered the wrong size. " + pitch },
+    { message: "Can you help? " + pitch },
+    { message: "Please help. " + pitch + " We can help with your gifts." },
+    { message: "La talla del artículo es incorrecta. https://example.org/demo" },
+    { message: "Does your logo come in this color? https://example.org/demo" },
+    { message: "Do you have a team price for hoodies like https://example.org/demo?" },
+    { message: pitch.replace("https://example.org/demo", "our studio") },
+    { message: pitch.replace("custom preview for you", "custom hoodie") },
+    { message: pitch.replace("your logo", "our logo") },
+    { message: pitch.replace("the team rate", "a fair cost") },
+    { message: pitch.replace("We can print", "Can you print") },
+  ]) {
+    const deps = fixture();
+    const values = await securedInput(deps, { ...input, topic: "order", reference: "", ...fields });
+    const response = await handleSupport(request(values), deps);
+    assert.equal(response.status, 200);
+    assert.equal(deps.cases.length, 1);
+  }
+});
+
+test("a lost receipt allows the same message again but cannot confirm or overwrite a different version", async () => {
+  const deps = fixture();
+  const sql = deps.db.sql, seen = new Map();
+  deps.db.sql = async (parts, ...params) => {
+    if (!parts.join("?").includes("INSERT INTO aha_support_cases")) return sql(parts, ...params);
+    const [id, digest] = params;
+    if (seen.has(id)) return seen.get(id) === digest ? [{ id }] : [];
+    seen.set(id, digest);
+    return sql(parts, ...params);
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const same = await handleSupport(request(await securedInput(deps)), deps);
+    assert.equal(same.status, 200);
+    assert.equal((await same.json()).caseId, input.requestId);
+  }
+  const updated = await securedInput(deps, { ...input, message: "I have changed my mind about that exchange." });
+  const response = await handleSupport(request(updated), deps);
+  assert.equal(response.status, 409);
+  const data = await response.json();
+  assert.equal(data.code, "earlier_version");
+  assert.deepEqual(Object.keys(data).sort(), ["code", "error"]);
+  assert.equal(deps.cases.length, 1);
+  assert(deps.cases[0].text.includes(input.message));
+  assert.equal(deps.sent.length, 0);
+});
