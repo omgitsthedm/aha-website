@@ -247,8 +247,33 @@ test("phone product photos show a count and open full screen", async ({ page }) 
   await expect(viewer).toBeHidden();
 });
 
+async function checkCampaignFrames(page: import('@playwright/test').Page) {
+  const defects = await page.locator('.campaign-grid figure:visible').evaluateAll(figures => {
+    const defects: string[] = [];
+    for (const figure of figures) {
+      const photo = figure.querySelector('img')!;
+      const links = figure.querySelectorAll<HTMLAnchorElement>('a');
+      const slug = figure.getAttribute('data-product-set');
+      if (links.length !== 1 || links[0]?.getAttribute('href') !== `/shop/${slug}/`) {
+        defects.push(`Link count or target: ${slug}`);
+        continue;
+      }
+      const img = photo.getBoundingClientRect();
+      const chip = links[0].getBoundingClientRect();
+      const aspect = Number(photo.getAttribute('width')) / Number(photo.getAttribute('height'));
+      if (!photo.alt || /front hero|longer lens context|elevated angle|cuff hero/i.test(photo.alt)) defects.push(`Description: ${slug}`);
+      if (!img.height || Math.abs(img.width / img.height - aspect) > .015 || getComputedStyle(photo).objectFit !== 'contain') defects.push(`Photo: ${slug}`);
+      if (chip.width < 44 || chip.height < 44 || chip.top < img.bottom) defects.push(`Button: ${slug}`);
+    }
+    return defects;
+  });
+  expect(defects).toEqual([]);
+}
+
 test("the lookbook has apparel shoots without location tags or knitwear, with every look linking to its piece", async ({ page }) => {
   await page.goto("/lookbook/");
+  await expect(page.getByRole("navigation", { name: "Shipping and fit" })).toHaveCount(1);
+  await checkCampaignFrames(page);
   const names = collectionsInOrder().filter(([, pieces]) => pieces.some(product => product.typeLabel !== 'Beanie')).map(([name]) => name);
   const sets = page.locator("[data-look-set]");
   await expect(sets.locator("h2")).toHaveText(names);
@@ -269,6 +294,16 @@ test("the lookbook has apparel shoots without location tags or knitwear, with ev
     await expect(figure.locator('.look-chip')).toHaveAttribute('href', `/shop/${slug}/`);
     expect(photosFor(product).map(shot => imageUrl(shot.src))).toContain(await figure.locator('img').getAttribute('src'));
   }
+  const wide = page.locator('.campaign-grid .look-wide:visible').first();
+  await expect(wide).toBeVisible();
+  const target = await wide.locator('a').getAttribute('href');
+  const point = await wide.locator('img').evaluate(photo => {
+    photo.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const box = photo.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(page).toHaveURL(target!);
 });
 
 test("the footer sign-up reports its section of the site, and Home keeps only its band", async ({ page }) => {
@@ -293,6 +328,38 @@ test("the header has one Shop trigger, in the main navigation", async ({ page })
   await page.goto("/about/");
   await expect(page.locator(".site-header [data-open-menu]:visible")).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Shop", exact: true })).toBeVisible();
+});
+
+test("old shop links retain campaign tags and reach the intended garment filters", async ({ page }) => {
+  for (const [path, categories] of [
+    ["/shop/t-shirts", ["tees"]],
+    ["/women/hoodies-sweatshirts/", ["cropped-hoodies", "crewnecks", "hoodies"]],
+  ] as const) {
+    await page.goto(path + "?utm_source=local-check&utm_campaign=garments");
+    await expect(page.locator("[data-shop-status]")).not.toBeEmpty();
+    const url = new URL(page.url());
+    expect(url.pathname).toBe("/shop/");
+    expect(url.searchParams.get("utm_source")).toBe("local-check");
+    expect(url.searchParams.get("utm_campaign")).toBe("garments");
+    const visible = await page.locator(".product-card:visible").evaluateAll(cards =>
+      [...new Set(cards.map(card => card.getAttribute("data-type")))].sort());
+    expect(visible).toEqual([...categories].sort());
+    await expect(page.locator("[data-off-sale]:visible")).toHaveCount(0);
+  }
+});
+
+test("a missing piece stays a 404 and offers keyboard navigation to the current cuts", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const response = await page.goto("/product/retired-item/");
+  expect(response?.status()).toBe(404);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  const shortcuts = page.getByRole("navigation", { name: "Shop by garment" }).getByRole("link");
+  await expect(shortcuts).toHaveCount(6);
+  const tees = shortcuts.filter({ hasText: "T-shirts" });
+  await tees.focus();
+  await tees.press("Enter");
+  await expect(page.locator('[data-filter="tees"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('.product-card:visible:not([data-type="tees"])')).toHaveCount(0);
 });
 
 test("the old manifesto address moves permanently to The story", async ({ page, request }) => {
@@ -367,7 +434,7 @@ test("the private order page shows progress, tracking and items from its signed 
   await page.route("**/api/orders/status?**", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ orderNumber: "1042", stage: "shipped", paidAt: "2026-10-16T18:00:00.000Z", items: [{ title: "The City Hoodie", size: "M", quantity: 1 }], tracking: [{ carrier: "USPS", number: "9400", url: "https://tools.usps.com/go/TrackConfirmAction?tLabels=9400" }] }) }));
   await page.goto("/order/?o=ORDER123456&k=signed");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Order 1042");
-  await expect(page.locator("[data-step='shipped']")).toHaveAttribute("aria-current", "");
+  await expect(page.locator("[data-step='shipped']")).toHaveAttribute("aria-current", "step");
   await expect(page.getByRole("link", { name: "Track with USPS" })).toHaveAttribute("href", /tools\.usps\.com/);
   await expect(page.locator("[data-order-items]")).toContainText("1 × The City Hoodie · M");
   await page.unroute("**/api/orders/status?**");
@@ -377,12 +444,28 @@ test("the private order page shows progress, tracking and items from its signed 
   await expect(page.locator("[data-order-steps]")).toBeHidden();
 });
 
+test("order exceptions show the real status and help without a production timeline", async ({page}) => {
+  for (const [stage, text] of [["review","under review"],["delayed","taking longer than expected"],["cancelled","cancelled"],["refunded","refunded"]] as const) {
+    await page.route("**/api/orders/status?**", route => route.fulfill({json:{
+      orderNumber:"1042", stage, paidAt:"2026-10-16T18:00:00.000Z",
+      items:[{title:"The City Hoodie",size:"M",quantity:1}], tracking:[],
+    }}), {times:1});
+    await page.goto("/order/?o=ORDER123456&k=signed");
+    await expect(page.locator("[data-order-note]")).toContainText(text);
+    await expect(page.locator("[data-order-steps]")).toBeHidden();
+    await expect(page.locator("[data-order-request] select")).toHaveValue("help");
+    await expect(page.locator("[data-order-items]")).toContainText("1 × The City Hoodie · M");
+    await expect(page.locator("[data-order]")).not.toContainText("Estimated to ship");
+  }
+});
+
 test("each collection has its own page with its pieces, campaign and share image", async ({ page }) => {
   const { collectionSlug } = await import("../../src/data/collections");
   for (const [name, pieces] of collectionsInOrder()) {
     await page.goto(`/shop/${collectionSlug(name)}/`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
     await expect(page.locator("#pieces article.product-card")).toHaveCount(pieces.length);
+    await checkCampaignFrames(page);
     const pictured = campaignProducts(pieces.map(photographedProduct))[0]!;
     const card = (socialCards as Record<string, { src: string }>)[`/shop/${collectionSlug(name)}/`];
     const origin = new URL((await page.locator('link[rel="canonical"]').getAttribute('href'))!).origin;
@@ -449,6 +532,7 @@ test.describe("campaign motion", () => {
     await page.locator('.campaign-set picture').first().scrollIntoViewIfNeeded();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.campaign-set img').first()).toBeVisible();
+    await checkCampaignFrames(page);
     await expect(page.locator('video, [data-motion], .motion-note')).toHaveCount(0);
     expect(media).toEqual([]);
   });
@@ -554,3 +638,71 @@ test("the bag survives a catalog refresh when browser storage is blocked", async
   await expect(page.getByRole("region", { name: "Added to your bag" })).toContainText("Bag subtotal · 2 items");
   await expect(page.locator("[data-cart-count]").first()).toHaveText("2");
 });
+
+test("private estimates avoid past ship dates and U.S. promises for other destinations", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T02:15:00.000Z"));
+  for (const [when, domesticEstimate, want] of [
+    ["2026-12-15T18:00:00Z",true,"and arrive in the U.S."],
+    ["2026-12-15T18:00:00Z",undefined,"Check tracking after it ships"],
+    ["2026-12-02T16:12:00Z",true,"Order question"],
+  ] as const) {
+    await page.route("**/api/orders/status?**", route=>route.fulfill({json:{
+      orderNumber:"1042", stage:"creating", paidAt:when, domesticEstimate, items:[], tracking:[],
+    }}),{times:1});
+    await page.goto("/order/?o=ORDER123456&k=signed");
+    const notice=page.locator("[data-order-note]");
+    await expect(notice).toContainText(want);
+    if (!domesticEstimate) await expect(notice).not.toContainText("U.S.");
+    if (want==="Order question") await expect(notice).not.toContainText("Estimated");
+  }
+});
+
+test("a revised ship date moves the arrival estimate without exposing a domestic date abroad", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T02:15:00.000Z"));
+  for (const domesticEstimate of [true, undefined]) {
+    await page.route("**/api/orders/status?**", route=>route.fulfill({json:{
+      orderNumber:"1042", stage:"creating", paidAt:"2026-12-15T18:00:00Z", domesticEstimate,
+      revisedShipDay:"2027-01-06", items:[], tracking:[],
+    }}),{times:1});
+    await page.goto("/order/?o=ORDER123456&k=signed");
+    const notice=page.locator("[data-order-note]");
+    await expect(notice).toContainText("Wed, Jan 6");
+    if (domesticEstimate) await expect(notice).toContainText("arrive in the U.S. by Fri, Jan 15");
+    else await expect(notice).not.toContainText("U.S.");
+    await expect(notice).not.toContainText("Dec 28");
+  }
+});
+
+for (const [width, height, action] of [[568, 260, "Buy now"], [667, 305, "Add to bag"]] as const) {
+  test(`quick add on a short screen keeps sizes and ${action} reachable at ${width} × ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/shop/insomniac-ss4500-black/");
+    await page.evaluate(() => document.fonts.ready);
+    const bar = page.getByRole("region", { name: "Quick add" });
+    await bar.getByRole("button", { name: "Choose a size" }).click();
+    await expect(bar).toBeHidden();
+    // Check the actual tap point before Playwright can scroll a hidden control into view.
+    const targetVisible = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!hit && (el.closest("label") ?? el).contains(hit);
+    };
+    const sizes = page.locator("[data-cart-variant]:enabled");
+    await expect(sizes).toHaveCount(9);
+    for (const size of await sizes.all()) expect(await size.evaluate(targetVisible)).toBe(true);
+    await page.getByRole("radio", { name: "M", exact: true }).check();
+    const buy = page.getByRole("button", { name: action, exact: true });
+    expect(await buy.evaluate(targetVisible)).toBe(true);
+    await buy.click();
+    if (action === "Add to bag") {
+      const added = page.getByRole("region", { name: "Added to your bag" });
+      await expect(added).toContainText("Size M");
+      for (const selector of [".bag-panel-close", ".bag-panel-item strong", ".bag-panel-total strong", ".bag-panel-checkout", ".text-button"]) {
+        expect(await added.locator(selector).evaluate(targetVisible)).toBe(true);
+      }
+      await added.getByRole("link", { name: "Checkout" }).click();
+    }
+    await expect(page).toHaveURL(/\/checkout\/(\?.*)?$/);
+    await expect(page.locator(".header-cart [data-cart-count]")).toHaveText("1");
+  });
+}

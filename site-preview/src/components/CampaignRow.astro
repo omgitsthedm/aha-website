@@ -1,0 +1,29 @@
+---
+import ProductImage from './ProductImage.astro';
+import type { campaignRow } from '../data/photography';
+import { isOffSale } from '../../server/catalog/off-sale.mjs';
+
+interface Props {
+  row: ReturnType<typeof campaignRow>;
+  lookbook?: boolean;
+  priority?: boolean;
+}
+const { row, lookbook = false, priority = false } = Astro.props;
+---
+<div class="campaign-grid" data-layout={row.layout}>
+  {row.looks.map(({ product, shot, wide, sizes }, index) => (
+    <figure
+      class:list={[{ 'look-wide': wide }]}
+      style={`--look-ratio:${shot.width} / ${shot.height}`}
+      data-product-set={product.slug}
+      data-off-sale={isOffSale(product.slug) ? product.slug : undefined}
+      hidden={isOffSale(product.slug)}
+    >
+      <ProductImage image={shot} priority={priority && index === 0} sizes={sizes} />
+      <figcaption>
+        <span class="still-note">{lookbook ? `0${index + 1} / ${product.color} ${product.typeLabel.toLowerCase()}` : `${product.color} / ${product.typeLabel}`}</span>
+        <a class="look-chip" href={`/shop/${product.slug}/`} aria-label={`Shop ${product.title} in ${product.color}`}>Shop</a>
+      </figcaption>
+    </figure>
+  ))}
+</div>

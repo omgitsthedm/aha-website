@@ -35,6 +35,21 @@ function randomCaseToken(value, relaxed = false) {
   return relaxed ? changes >= 5 && changes / (value.length - 1) >= 0.3 : changes >= 6 && changes / (value.length - 1) >= 0.4;
 }
 
+// A linked custom-logo pitch can masquerade as an existing order and open
+// a false overdue case. Require the whole template. Preserve genuine questions,
+// referenced orders and reports of a suspicious message, even when it is quoted.
+function unsolicitedLogoPitch(message) {
+  const body = message.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+  if (!/\b(?:https?:\/\/|www\.)\S+/.test(body)) return false;
+  // Offering assistance with merchandise is distinct from asking for it.
+  const request = body.replace(/\b(?:i|we) can help with your\b/g, "");
+  if (/\b(?:order(?:s|ed)?|refunds?|exchange|return|tracking|receipt|payment|charge[ds]?|cancel|delivery|package|missing|paid|help|phishing|spam|scam|legit(?:imate)?|suspicious|fraud|report)\b/.test(request)) return false;
+  return /\b(?:made|built|created) (?:a |an )?(?:custom |personalized )?(?:page|preview|mock[ -]?up) (?:just )?for you\b/.test(body)
+    && /\b(?:your|the) (?:team|bulk|group) (?:price|pricing|discount|rate)\b/.test(body)
+    && /\bwe can (?:make|print|personalize|customize|embroider|brand)\b/.test(body)
+    && /\byour logo\b/.test(body);
+}
+
 // Bounded JSON reader: never buffer an arbitrary public request or log its contents.
 async function readInput(request) {
   let text;
@@ -97,6 +112,9 @@ export async function handleSupport(request, { db, gateway: _gateway, clientKey 
   const message = typeof input.message === "string" ? input.message.trim() : "";
   const reference = typeof input.reference === "string" ? input.reference.trim() : "";
   if (name.length < 2 || name.length > 80 || !email || email.length > 160 || message.length < 10 || message.length > 1800 || reference.length > 120) return reply({ error: "Check your name, email and message. Your details are still here." }, 422);
+  if (input.topic === "order" && !reference && unsolicitedLogoPitch(message)) {
+    return reply({ error: `Your message is still here. For help with an order, remove the link and try again or email ${CLIENT.client.email}.` }, 422);
+  }
   if ((randomCaseToken(message) && (randomCaseToken(name) || randomCaseToken(reference))) ||
       (randomCaseToken(message, true) && randomCaseToken(name, true) && randomCaseToken(reference))) {
     return reply({ error: `Describe what you need help with in a short sentence. Your details are still here, or email ${CLIENT.client.email}.` }, 422);
@@ -118,6 +136,9 @@ export async function handleSupport(request, { db, gateway: _gateway, clientKey 
     const caseId = await saveSupportCase(db, { id: input.requestId, topic, email, text, reference });
     return reply({ ok: true, caseId });
   } catch (error) {
+    if (error?.message === "support_request_conflict") {
+      return reply({ error: "An earlier version was saved. Email your changes using the link on the form.", code: "earlier_version" }, 409);
+    }
     console.error(JSON.stringify({ event: "support_delivery_error", error: errorSummary(error) }));
     return reply({ error: fallback }, 503);
   }

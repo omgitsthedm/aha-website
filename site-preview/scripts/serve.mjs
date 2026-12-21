@@ -24,6 +24,7 @@ const mime = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
@@ -77,14 +78,23 @@ http
         res.end();
         return;
       }
-      const pathname = decodeURIComponent(
-        new URL(req.url, "http://localhost").pathname,
-      );
+      const requested = new URL(req.url, "http://localhost");
+      const pathname = decodeURIComponent(requested.pathname);
       headers = headersFor(pathname);
       if (pathname.includes("\0")) throw new Error("Invalid path");
       const redirect = redirects.get(pathname);
       if (redirect) {
-        res.writeHead(redirect.status, { ...headers, Location: redirect.to });
+        // Mirror Netlify query passthrough for these same-site 301s. Keep the
+        // category set by the rule and preserve repeated attribution parameters.
+        let location = redirect.to;
+        if (redirect.status === 301 && location.startsWith("/") && requested.search) {
+          const target = new URL(location, "http://localhost");
+          const fixed = new Set(target.searchParams.keys());
+          for (const [key, value] of requested.searchParams)
+            if (!fixed.has(key)) target.searchParams.append(key, value);
+          location = target.pathname + target.search + target.hash;
+        }
+        res.writeHead(redirect.status, { ...headers, Location: location });
         res.end();
         return;
       }

@@ -3,7 +3,7 @@
 import { query, queryAll } from "./dom";
 import { recoverSelection } from "./selection";
 import { checkoutMarketingEnvelope } from "./attribution";
-import { CASH_APP_RESUME_KEY, MAX_QUANTITY, catalogueFrom, normalize, readCart, writeCart, displayAmount, freshKey, readPending, claimPending, paymentRevision, paymentFailureMessage, clearPending, readCashAppResume, writeCashAppResume, clearCashAppResume, loadSquare, emitVerifiedPurchase, updateCartLinks, activeCatalogue, requestJson, fieldValue, shippingAddress, validAddress, addressRequirements, squareContact, cartFingerprint, purchaseSummary, quoteCheckout, paymentStatus, payCheckout, emitQuoted, setText, disable } from "./cart";
+import { readyForCheckout, MAX_QUANTITY, catalogueFrom, normalize, readCart, writeCart, displayAmount, freshKey, readPending, claimPending, paymentRevision, paymentFailureMessage, clearPending, readCashAppResume, writeCashAppResume, clearCashAppResume, loadSquare, emitVerifiedPurchase, updateCartLinks, activeCatalogue, requestJson, fieldValue, shippingAddress, validAddress, squareContact, cartFingerprint, purchaseSummary, quoteCheckout, paymentStatus, payCheckout, emitQuoted, setText, disable } from "./cart";
 import type { CartLine, CheckoutConfig, Quote, SquareMethod, SquarePayments, PurchaseSummary, PendingPayment } from "./cart";
 
 export function initCheckout() {
@@ -19,61 +19,88 @@ export function initCheckout() {
   const checkPaymentStatus = query<HTMLButtonElement>(page, "[data-check-payment-status]");
   const errors = query<HTMLElement>(page, "[data-checkout-errors]");
   if (!form || !cartLines || !empty || !checkout || !message || !summary) return;
+  const copy: typeof import("../data/checkout-copy").checkoutCopy = JSON.parse(form.dataset.checkoutCopy!);
   const discountInput = query<HTMLInputElement>(form, "[name=discountCode]");
   const reportFriction = (reason: "validation" | "quote_failed" | "payment_unavailable") => {
     document.dispatchEvent(new CustomEvent("aha:checkout-friction", { detail: { reason } }));
   };
-  const refreshAddressRequirements = () => {
-    const required = addressRequirements(fieldValue(form, "country"));
-    const region = form.elements.namedItem("region");
-    const postalCode = form.elements.namedItem("postalCode");
-    const regionOptional = query<HTMLElement>(form, "[data-region-optional]");
-    const postalOptional = query<HTMLElement>(form, "[data-postal-optional]");
-    if (region instanceof HTMLInputElement) region.required = required.region;
-    if (postalCode instanceof HTMLInputElement) postalCode.required = required.postalCode;
-    if (regionOptional) regionOptional.hidden = required.region;
-    if (postalOptional) postalOptional.hidden = required.postalCode;
-  };
-  const clearFieldErrors = () => {
-    queryAll<HTMLInputElement | HTMLSelectElement>(form, "[aria-invalid='true']").forEach((field) => field.removeAttribute("aria-invalid"));
-    if (errors) { errors.hidden = true; errors.replaceChildren(); }
-  };
-  const showFieldErrors = () => {
-    refreshAddressRequirements();
-    const labels: Record<string, string> = { firstName: "First name", lastName: "Last name", email: "Email", addressLine1: "Address", city: "City", region: "State, province or region", postalCode: "Postal code", country: "Country" };
-    const invalid = Object.entries(labels).flatMap(([name, label]) => {
-      const field = form.elements.namedItem(name);
-      return field instanceof HTMLInputElement || field instanceof HTMLSelectElement
-        ? (!field.checkValidity() ? [{ field, label: name === "email" && field.value ? "a valid email address" : label }] : [])
-        : [];
-    });
-    if (!invalid.length) return false;
-    invalid.forEach(({ field }) => field.setAttribute("aria-invalid", "true"));
-    if (errors) {
-      errors.textContent = `Please correct ${invalid.map(({ label }) => label).join(", ")}.`;
-      errors.hidden = false;
+  type Field = HTMLInputElement | HTMLSelectElement;
+  const fields = queryAll<Field>(form, "[required]");
+  const destination = query<HTMLSelectElement>(form, "[name=country]");
+  const label = (field: Field) => field.dataset.fieldName || field.labels?.[0]?.firstChild?.textContent?.trim() || field.name;
+  const problemFor = (field: Field, country: string) => {
+    const value = field.value.trim().replace(/\s+/g, " ");
+    const hints = field.dataset;
+    if (hints.usRegions) {
+      if (country === "US" && !hints.usRegions.split("|").includes(value.toUpperCase())) return hints.stateHint!;
+      if (!value && country === "FR") return hints.regionHint!;
     }
-    invalid[0]?.field.focus({ preventScroll: false });
+    if (hints.zipHint && country === "US" && !/^\d{5}(?:-\d{4})?$/.test(value)) return hints.zipHint;
+    if (!value || !field.validity.valid) return hints.hint || `Enter your ${label(field).toLowerCase()}.`;
+    return "";
+  };
+  // While typing, recheck only errors already shown. Never hide a different
+  // field's problem or report another friction event for each keystroke.
+  const showFieldErrors = (correcting = false) => {
+    const invalid: Field[] = [];
+    for (const field of fields) {
+      if (correcting && !field.hasAttribute("aria-invalid")) continue;
+      const problem = problemFor(field, destination?.value || "");
+      const hint = document.getElementById(field.getAttribute("aria-describedby")!);
+      if (hint && hint.textContent !== problem) hint.textContent = problem;
+      if (problem) {
+        field.setAttribute("aria-invalid", "true");
+        invalid.push(field);
+      } else field.removeAttribute("aria-invalid");
+    }
+    const summary = invalid.length ? `Please correct ${invalid.map(label).join(", ")}.` : "";
+    if (errors) {
+      if (errors.textContent !== summary) errors.textContent = summary;
+      errors.hidden = !summary;
+    }
+    if (correcting || !invalid.length) return false;
+    const first = invalid[0]!;
+    first.focus({ preventScroll: true });
+    first.scrollIntoView({ block: "center" });
     reportFriction("validation");
     return true;
   };
-  form.addEventListener("input", clearFieldErrors);
-  form.addEventListener("change", (event) => {
-    if ((event.target as HTMLInputElement | HTMLSelectElement | null)?.name === "country") refreshAddressRequirements();
-    clearFieldErrors();
-  });
-  refreshAddressRequirements();
+  const recheckErrors = () => {
+    discountInput?.removeAttribute("aria-invalid");
+    showFieldErrors(true);
+  };
+  form.addEventListener("input", recheckErrors);
+  form.addEventListener("change", recheckErrors);
   let lines = readCart(catalogue);
+  let unresolvedPayment = readPending();
   const recovered = recoverSelection(location.search, catalogue);
-  if (recovered.lines.length) {
-    lines = normalize([...lines, ...recovered.lines.map((line) => ({ variationId: line.id, quantity: line.quantity }))], catalogue);
+  let overlap = false;
+  // A product-page wallet has its own items. Keep the separate bag after it settles.
+  const bagLocked = unresolvedPayment && unresolvedPayment.scope !== "product";
+  if (!bagLocked && recovered.lines.length) {
+    // A link restores a selection, unlike an explicit press on Add to bag.
+    // Reopening it must neither add another unit nor reduce a larger bag.
+    const quantities = new Map(lines.map(line => [line.variationId, line.quantity]));
+    for (const { id, quantity } of recovered.lines) {
+      const prior = quantities.get(id) || 0;
+      if (prior && prior !== quantity) overlap = true;
+      quantities.set(id, Math.max(prior, quantity));
+    }
+    lines = normalize(Array.from(quantities, ([variationId, quantity]) => ({ variationId, quantity })), catalogue);
     writeCart(lines);
   }
-  if (recovered.incomplete) message.textContent = "Some saved selections are no longer available. Your current bag is shown below.";
-  if (new URLSearchParams(location.search).has("products")) {
-    const url = new URL(location.href);
-    ["products", "coupon", "email"].forEach((key) => url.searchParams.delete(key));
-    history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  if (recovered.incomplete || overlap) {
+    message.textContent = [
+      recovered.incomplete && copy.partial,
+      overlap && copy.overlap,
+      lines.length && copy.quantities,
+    ].filter(Boolean).join(" ");
+    message.hidden = false;
+  }
+  const url = new URL(location.href);
+  if (url.searchParams.has("products") || url.searchParams.has("bag")) {
+    ["products", "bag", "coupon", "email"].forEach(key => url.searchParams.delete(key));
+    history.replaceState(history.state, "", url);
   }
   if (lines.length) {
     document.dispatchEvent(new CustomEvent("aha:checkout-started", {
@@ -92,7 +119,6 @@ export function initCheckout() {
   let walletMethods: SquareMethod[] = [];
   let paymentKey: string = freshKey();
   let pollTimer = 0;
-  let unresolvedPayment = readPending();
   const paymentError = query<HTMLElement>(page, "[data-payment-error]");
   const retryPayment = query<HTMLButtonElement>(page, "[data-retry-payment]");
 
@@ -122,7 +148,7 @@ export function initCheckout() {
     paidWithGiftCard = false;
     ["#aha-google-pay", "#aha-afterpay", "#aha-cash-app"].forEach((selector) => query<HTMLElement>(page, selector)?.replaceChildren());
     query<HTMLButtonElement>(page, "[data-apple-pay]")!.hidden = true;
-    setText(page, "[data-card-status]", "Confirm your address to load secure payment options.");
+    setText(page, "[data-card-status]", copy.address);
   };
   const renderQuote = () => {
     if (!quote) return;
@@ -236,7 +262,7 @@ export function initCheckout() {
         && normalize(contact.state) === normalize(quotedRegion)
         && samePostalCode(contact.postalCode, address.postalCode)
         && normalize(contact.countryCode) === normalize(address.country);
-      return fieldsMatch ? { shippingOptions: [shippingOption] } : { error: "Use the delivery address above, then confirm a fresh total if it needs to change." };
+      return fieldsMatch ? { shippingOptions: [shippingOption] } : { error: copy.delivery };
     });
     return request;
   };
@@ -274,7 +300,7 @@ export function initCheckout() {
     const heading = query<HTMLElement>(page, ".checkout-heading h1");
     const lede = query<HTMLElement>(page, ".checkout-heading .lede");
     if (heading) heading.textContent = "ORDER CONFIRMED.";
-    if (lede) lede.textContent = "Thank you. Your payment is complete.";
+    if (lede) lede.textContent = copy.paid;
     message.textContent = `Payment confirmed${detail.orderNumber || orderId ? ` · order ${detail.orderNumber || orderId}` : ""}.${detail.receiptEmail ? ` Your receipt is addressed to ${detail.receiptEmail}. Check Junk if it does not arrive.` : ""}`;
     if (detail.statusUrl) { const link = document.createElement("a"); link.href = detail.statusUrl; link.textContent = " View your order and tracking."; message.append(link); }
     if (receiptUrl) { const link = document.createElement("a"); link.href = receiptUrl; link.textContent = " View receipt."; message.append(link); }
@@ -294,7 +320,7 @@ export function initCheckout() {
         if (checkPaymentStatus) {
           checkPaymentStatus.hidden = false;
           checkPaymentStatus.disabled = false;
-          checkPaymentStatus.onclick = () => { checkPaymentStatus.disabled = true; showMessage("Checking payment status with Square…"); void poll(saved, true); };
+          checkPaymentStatus.onclick = () => { checkPaymentStatus.disabled = true; showMessage(copy.checking); void poll(saved, true); };
         }
         const support = document.createElement("a");
         support.href = `mailto:info@afterhoursagenda.com?subject=${encodeURIComponent(`Payment status${typeof data.orderId === "string" && data.orderId ? ` ${data.orderId}` : ""}`)}`;
@@ -302,42 +328,42 @@ export function initCheckout() {
         message.append(" ", support);
         return;
       }
-      if (data.state === "failed" || data.state === "quoted") { if (!(await clearPending(saved.checkoutId))) return; unresolvedPayment = readPending(); paymentKey = freshKey(); clearQuote(); showError(data.state === "quoted" ? "Your payment details need to be entered again. Confirm a fresh total to continue." : `${paymentFailureMessage(data.error)} Your bag is saved. Confirm a fresh total to continue.`); return; }
-      if (manual) { if (checkPaymentStatus) checkPaymentStatus.disabled = false; showMessage("The payment is still being confirmed. Please wait, then check status again."); return; }
+      if (data.state === "failed" || data.state === "quoted") { if (!(await clearPending(saved.checkoutId))) return; unresolvedPayment = readPending(); paymentKey = freshKey(); clearQuote(); showError(data.state === "quoted" ? copy.reenter : `${paymentFailureMessage(data.error)} Your bag is saved. Confirm a fresh total to continue.`); return; }
+      if (manual) { if (checkPaymentStatus) checkPaymentStatus.disabled = false; showMessage(copy.pending); return; }
       pollTimer = window.setTimeout(() => void poll(saved), 1500);
     } catch { pollTimer = window.setTimeout(() => void poll(saved), 2000); }
   };
   const submitToken = async (sourceId: string) => {
     if (unresolvedPayment || readPending()) return;
-    if (!quote || quotedFingerprint !== cartFingerprint(lines, form)) { showError("Your bag or address changed. Confirm the updated total before paying."); clearQuote(); return; }
+    if (!quote || quotedFingerprint !== cartFingerprint(lines, form)) { showError(copy.changed); clearQuote(); return; }
     const summary = quoteSummary();
-    if (!summary) { clearQuote(); showError("Confirm a fresh total before paying."); return; }
+    if (!summary) { clearQuote(); showError(copy.newTotal); return; }
     const marketing = await checkoutMarketingEnvelope();
-    if (!quote || quotedFingerprint !== cartFingerprint(lines, form)) { showError("Your bag or address changed. Confirm the updated total before paying."); clearQuote(); return; }
+    if (!quote || quotedFingerprint !== cartFingerprint(lines, form)) { showError(copy.changed); clearQuote(); return; }
     clearCashAppResume();
     const attempt: PendingPayment = { checkoutId: quote.checkoutId, checkoutToken: quote.checkoutToken, idempotencyKey: paymentKey, createdAt: Date.now(), summary, scope: "bag" };
     if (!(await claimPending(attempt, quotedRevision))) { unresolvedPayment = readPending(); showError(unresolvedPayment ? "A previous payment is being checked. Please do not pay again." : "Checkout changed or browser storage is unavailable. Refresh this page before trying again."); return; }
     unresolvedPayment = attempt;
-    setCheckoutLocked(true); setPaymentControlsBusy(true); showMessage("Confirming your payment… Please keep this page open.");
+    setCheckoutLocked(true); setPaymentControlsBusy(true); showMessage(copy.confirming);
     let response: Response;
     let data: { state?: string; orderId?: string; receiptUrl?: string; orderNumber?: string; statusUrl?: string; receiptEmail?: string; errorCode?: string } | null;
     try {
       ({ response, data } = await payCheckout(attempt, sourceId, marketing));
     } catch {
-      showMessage("Payment confirmation is taking longer than usual. We’re checking it safely now—please keep this page open.");
+      showMessage(copy.delayed);
       void poll(attempt);
       return;
     }
     if (response.ok && data?.state === "completed") { await finishPayment(attempt, data.orderId, data.receiptUrl, data); return; }
-    if (response.status === 202 && data?.state === "pending") { showMessage("Payment is processing. We’re confirming it safely now."); void poll(attempt); return; }
+    if (response.status === 202 && data?.state === "pending") { showMessage(copy.processing); void poll(attempt); return; }
     if (response.status === 402 || ["payment_service_unavailable", "checkout_paused"].includes(data?.errorCode || "")) {
       const viaGiftCard = paidWithGiftCard;
       if (!(await clearPending(attempt.checkoutId))) return; unresolvedPayment = readPending(); paymentKey = freshKey(); clearQuote();
-      showError(data?.errorCode === "checkout_paused" ? paymentFailureMessage(data.errorCode) : viaGiftCard ? "That gift card couldn’t pay the full total. Confirm a fresh total, then pay with a card or another method." : `${paymentFailureMessage(data?.errorCode)} Your bag is saved. Confirm a fresh total to continue.`);
+      showError(data?.errorCode === "checkout_paused" ? paymentFailureMessage(data.errorCode) : viaGiftCard ? copy.giftLow : `${paymentFailureMessage(data?.errorCode)} Your bag is saved. Confirm a fresh total to continue.`);
       return;
     }
-    if (response.status === 409 && (data?.errorCode === "quote_expired" || data?.errorCode === "quote_stale")) { if (!(await clearPending(attempt.checkoutId))) return; unresolvedPayment = readPending(); clearQuote(); showError("That total expired. Confirm your details again for a fresh total."); return; }
-    showMessage("Payment confirmation is taking longer than usual. We’re checking it safely now—please keep this page open.");
+    if (response.status === 409 && (data?.errorCode === "quote_expired" || data?.errorCode === "quote_stale")) { if (!(await clearPending(attempt.checkoutId))) return; unresolvedPayment = readPending(); clearQuote(); showError(copy.expired); return; }
+    showMessage(copy.delayed);
     void poll(attempt);
   };
   const attachWallets = async () => {
@@ -360,7 +386,7 @@ export function initCheckout() {
         return false;
       }
     };
-    const tokenize = (method: SquareMethod) => async () => { if (unresolvedPayment || readPending()) return; try { const result = await method.tokenize(); if (result.status === "OK" && result.token) void submitToken(result.token); } catch { showError("This payment method couldn’t open. Please try again or choose another method."); } };
+    const tokenize = (method: SquareMethod) => async () => { if (unresolvedPayment || readPending()) return; try { const result = await method.tokenize(); if (result.status === "OK" && result.token) void submitToken(result.token); } catch { showError(copy.method); } };
     let any = false;
     any = await setup(config.methods.applePay, payments.applePay?.bind(payments), "#aha-apple-pay", (method) => { const button = query<HTMLButtonElement>(page, "[data-apple-pay]"); if (button) { button.hidden = false; button.disabled = Boolean(readPending()); button.onclick = tokenize(method); } }) || any;
     any = await setup(config.methods.googlePay, payments.googlePay?.bind(payments), "#aha-google-pay", (method) => { const target = query<HTMLElement>(page, "#aha-google-pay"); if (target) target.onclick = tokenize(method); }) || any;
@@ -391,7 +417,7 @@ export function initCheckout() {
     if (!config || !config.methods.card) return;
     payments = await loadSquare(config);
     card = await payments.card(); await card.attach?.("#aha-card");
-    setText(page, "[data-card-status]", "Card details are encrypted by Square.");
+    setText(page, "[data-card-status]", copy.encrypted);
     if (config.methods.giftCard && payments.giftCard) {
       try {
         giftCard = await payments.giftCard();
@@ -402,9 +428,8 @@ export function initCheckout() {
     }
   };
   const restoreCashAppResume = async () => {
-    const hadResume = sessionStorage.getItem(CASH_APP_RESUME_KEY) !== null;
     const saved = readCashAppResume();
-    if (!saved || unresolvedPayment || Date.parse(saved.quote.expiresAt) <= Date.now()) { if (hadResume || saved) clearCashAppResume(); return; }
+    if (!saved || unresolvedPayment || Date.parse(saved.quote.expiresAt) <= Date.now()) { if (saved) clearCashAppResume(); return; }
     for (const [name, value] of Object.entries(saved.address)) {
       const field = form.elements.namedItem(name);
       if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = value || "";
@@ -420,23 +445,23 @@ export function initCheckout() {
       config ||= (await requestJson<CheckoutConfig>("/api/checkout/config")).data;
       if (!config?.methods.card) throw new Error("Missing secure payment configuration");
       await readySquare(); await attachWallets(); disable(page, "[data-pay-card]", false);
-      showMessage("Secure payment options restored.");
+      showMessage(copy.restored);
     } catch {
       clearQuote();
-      showError("We couldn’t restore secure payment options. Confirm your total again to continue.");
+      showError(copy.lost);
     }
   };
-  form.addEventListener("input", () => { if (quote) { clearQuote(); showMessage("Details changed. Confirm the updated total before paying."); } });
+  form.addEventListener("input", () => { if (quote) { clearQuote(); showMessage(copy.revised); } });
   form.addEventListener("submit", async (event) => {
     event.preventDefault(); message.hidden = true;
     if (paymentError) paymentError.hidden = true;
     if (retryPayment) retryPayment.hidden = true;
     unresolvedPayment = readPending();
-    if (unresolvedPayment) { showMessage("We’re still confirming a previous payment attempt. Please keep this page open."); void poll(); return; }
+    if (unresolvedPayment) { showMessage(copy.confirm); void poll(); return; }
     if (!lines.length) { showError("Your bag is empty."); return; }
-    if (showFieldErrors()) return;
+    if (!readyForCheckout() || showFieldErrors()) return;
     const address = shippingAddress(form);
-    if (!validAddress(address)) { showFormError("Complete your contact and shipping details to see the final total."); return; }
+    if (!validAddress(address)) { showFormError(copy.details); return; }
     const quoteButton = query<HTMLButtonElement>(form, "[data-quote]"); if (quoteButton) quoteButton.disabled = true;
     showMessage("Confirming your total…");
     const requestedFingerprint = cartFingerprint(lines, form);
@@ -446,28 +471,23 @@ export function initCheckout() {
       if (!response.ok || !data) {
         reportFriction("quote_failed");
         const code = (data as { errorCode?: string } | null)?.errorCode;
-        const reasons: Record<string, string> = {
-          early_access_only: "A piece in your bag isn’t released yet. Account holders can buy it early: sign in on your account page, or remove it.",
-          checkout_paused: paymentFailureMessage("checkout_paused"),
-          invalid_cart: "A piece or size in your bag is no longer available. Review your bag before continuing.",
-          unsupported_destination: "We can’t ship to that country yet. Choose a supported delivery country.",
-          invalid_discount_code: "That discount code is invalid or has expired. Check the code or leave it blank to continue.",
-          invalid_address: "We couldn’t confirm this address. Review it and try again.",
-        };
+        const messages = JSON.parse(form.dataset.quoteHints || "{}") as Record<string, string>;
+        const reason = code === "checkout_paused" ? paymentFailureMessage(code)
+          : code && Object.hasOwn(messages, code) ? messages[code] : null;
         if (code === "invalid_discount_code" && discountInput) {
           discountInput.setAttribute("aria-invalid", "true");
           discountInput.focus();
         }
-        showFormError(reasons[code || ""] || "We couldn’t calculate your total right now. Your bag is saved; please try again shortly.");
+        showFormError(reason || copy.failed);
         return;
       }
-      if (requestedFingerprint !== cartFingerprint(lines, form)) { clearQuote(); showError("Your bag or address changed while the total was loading. Confirm the updated total to continue."); return; }
+      if (requestedFingerprint !== cartFingerprint(lines, form)) { clearQuote(); showError(copy.updating); return; }
       quote = data; quotedFingerprint = requestedFingerprint; quotedRevision = requestedRevision; paymentKey = freshKey();
       renderQuote(); showMessage(`Total confirmed. ${quote.shippingLabel}`);
       emitQuoted(quote, purchaseSummary(quote, lines));
       config ||= (await requestJson<CheckoutConfig>("/api/checkout/config")).data;
       if (!config) throw new Error("Missing checkout config");
-      if (!config.methods.card) { setText(page, "[data-card-status]", "Secure card payment is temporarily unavailable. Please try again shortly."); return; }
+      if (!config.methods.card) { setText(page, "[data-card-status]", copy.cardDown); return; }
       await readySquare(); await attachWallets(); disable(page, "[data-pay-card]", false);
     } catch (error) {
       reportFriction("payment_unavailable");
@@ -475,7 +495,7 @@ export function initCheckout() {
         const diagnostic = error instanceof Error ? { name: error.name, message: error.message } : { name: "UnknownError", message: String(error) };
         console.warn("AHA checkout SDK initialization failed", JSON.stringify(diagnostic));
       }
-      clearQuote(); showError("Secure payment options are temporarily unavailable. Your bag is saved—please try again shortly.");
+      clearQuote(); showError(copy.down);
     }
     finally { if (quoteButton) quoteButton.disabled = false; }
   });
@@ -484,8 +504,8 @@ export function initCheckout() {
     try {
       const result = await giftCard.tokenize();
       if (result.status === "OK" && result.token) { paidWithGiftCard = true; void submitToken(result.token); }
-      else showError("Check the gift card number and try again.");
-    } catch { showError("Gift card details couldn’t be checked. Please try again or choose another method."); }
+      else showError(copy.giftNumber);
+    } catch { showError(copy.giftRetry); }
   });
   query<HTMLButtonElement>(page, "[data-pay-card]")?.addEventListener("click", async () => {
     if (!card || !quote) return;
@@ -495,8 +515,8 @@ export function initCheckout() {
     try {
     const result = await card.tokenize({ amount: (quote.totalAmount / 100).toFixed(2), currencyCode: quote.currency, intent: "CHARGE", customerInitiated: true, sellerKeyedIn: false, billingContact: { givenName: address.firstName, familyName: address.lastName, email: address.email, phone: address.phone } });
     if (result.status === "OK" && result.token) void submitToken(result.token);
-    else showError("Card details weren’t accepted. Check them and try again.");
-    } catch { showError("Card details couldn’t be checked. Please try again or choose another method."); }
+    else showError(copy.cardDetails);
+    } catch { showError(copy.cardRetry); }
   });
   document.addEventListener("aha:cart", (event) => { const detail = (event as CustomEvent<{ lines?: CartLine[] }>).detail; if (detail?.lines) { lines = detail.lines; clearQuote(); render(); } });
   document.addEventListener("aha:catalog-synced", () => {
@@ -506,7 +526,7 @@ export function initCheckout() {
       writeCart(lines);
       clearQuote();
       render();
-      showMessage("Your bag was refreshed with the current collection.");
+      showMessage(copy.refresh);
     }
   });
   const syncPaymentLock = () => {
@@ -515,7 +535,7 @@ export function initCheckout() {
     setCheckoutLocked(Boolean(unresolvedPayment));
     if (unresolvedPayment) {
       setPaymentControlsBusy(true); disable(page, "[data-quote]", true);
-      setText(page, "[data-card-status]", "A payment is being confirmed. Please do not pay again yet.");
+      setText(page, "[data-card-status]", copy.locked);
     } else if (wasPending) clearQuote();
   };
   document.addEventListener("aha:payment-pending", syncPaymentLock);
@@ -528,9 +548,9 @@ export function initCheckout() {
   if (unresolvedPayment) {
     disable(page, "[data-quote]", true);
     setCheckoutLocked(true);
-    showMessage("We’re checking a previous payment attempt before offering checkout again.");
+    showMessage(bagLocked && recovered.lines.length ? copy.previousBag : copy.previous);
     void poll(unresolvedPayment);
   } else {
-    void restoreCashAppResume();
+    if (readyForCheckout()) void restoreCashAppResume();
   }
 }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { OFF_SALE, onSale } from "../server/catalog/off-sale.mjs";
+import { config as productRoute } from "../netlify/functions/catalog-product.mjs";
 const root = new URL("../dist/", import.meta.url);
 const production = process.env.AHA_PRODUCTION_BUILD === "approved";
 const origin = production
@@ -122,6 +123,50 @@ test("the manifesto lives in The story and its old address redirects there", asy
   }
   // The moved-page rules join the Meta feed rewrites; they never replace them.
   assert.ok(redirects.includes("/feeds/meta /feeds/meta.xml 200\n/feeds/meta/ /feeds/meta.xml 200\n"));
+});
+test("fallback browser and home screen icons contain only the current brand files", async () => {
+  const file = name => readFile(new URL(name, root));
+  const icon = await file("brand/favicon-32.png");
+  const apple = await file("brand/apple-touch-icon.png");
+  const ico = await file("favicon.ico");
+  assert.deepEqual([...ico.subarray(0, 8)], [0, 0, 1, 0, 1, 0, 32, 32]);
+  assert.equal(ico.readUInt32LE(14), icon.length);
+  assert.equal(ico.readUInt32LE(18), 22);
+  assert.deepEqual(ico.subarray(22), icon);
+  for (const offset of [16, 20]) {
+    assert.equal(icon.readUInt32BE(offset), 32);
+    assert.equal(apple.readUInt32BE(offset), 180);
+  }
+  assert.deepEqual(await file("favicon-32x32.png"), icon);
+  for (const path of ["apple-touch-icon.png", "apple-touch-icon-precomposed.png"])
+    assert.deepEqual(await file(path), apple);
+});
+test("old navigation paths go directly to current pages and never intercept products", async () => {
+  const rules = (await readFile(new URL("_redirects", root), "utf8")).trim().split("\n");
+  const sitemap = await readFile(new URL("sitemap.xml", root), "utf8");
+  const all = JSON.parse(await readFile(new URL("../src/data/products.json", import.meta.url), "utf8"));
+  const productUrls = new Set(all.map(item => `/shop/${item.slug}/`));
+  const categories = [];
+  const seen = new Set();
+  for (const [from, to] of moved) {
+    assert.match(from, /^\/(?:[a-z0-9-]+\/)+$/);
+    assert.ok(!from.startsWith("/product/") && !productUrls.has(from), from);
+    assert.ok(!sitemap.includes(`<loc>${origin}${from}</loc>`), from);
+    const destination = new URL(to, origin);
+    assert.equal(destination.origin, origin);
+    assert.ok(routes.includes(destination.pathname), to);
+    for (const path of [from.slice(0, -1), from]) {
+      assert.ok(!seen.has(path), path);
+      seen.add(path);
+      assert.deepEqual(rules.filter(rule => rule.startsWith(path + " ")), [`${path} ${to} 301`]);
+      if (/^\/shop\/[^/]+\/$/.test(from)) categories.push(path);
+    }
+  }
+  assert.deepEqual([...productRoute.excludedPath].sort(), categories.sort());
+  for (const section of ["shop", "men", "women"]) {
+    assert.ok(rules.includes(`/${section}/t-shirts/ /shop/?type=tees 301`));
+    assert.ok(rules.includes(`/${section}/hoodies-sweatshirts/ /shop/?q=sweatshirt 301`));
+  }
 });
 test("each page has one sign-up form: Home's band, the Updates page or the footer", async () => {
   const forms = async (file) =>
@@ -336,6 +381,7 @@ test("every product offer states delivery time and the 30-day free-return policy
 });
 test("each merchant-listing variant includes the visible product description", async () => {
   const products = JSON.parse(await readFile(new URL("../src/data/products.json", import.meta.url), "utf8"));
+  const descriptions = new Map();
   for (const product of products) {
     const page = await readFile(new URL(`shop/${product.slug}/index.html`, root), "utf8");
     const schema = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
@@ -350,6 +396,26 @@ test("each merchant-listing variant includes the visible product description", a
     assert.deepEqual(linked.map(v => v.url).sort(), peers.flatMap(peer => peer.variants.map(v =>
       `${origin}/shop/${peer.slug}/?size=${encodeURIComponent(v.size)}`)).sort(), product.slug);
     assert.equal(schema.variesBy.includes("https://schema.org/color"), peers.length > 0, product.slug);
+    assert.ok(schema.description?.trim(), `${product.slug}: missing product group description`);
+    if (peers.length) {
+      const prior = descriptions.get(schema.productGroupID);
+      if (prior) assert.equal(schema.description, prior, `${product.slug}: inconsistent description across colors`);
+      descriptions.set(schema.productGroupID, schema.description);
+      assert.notEqual(schema.description, product.description, product.slug);
+      assert.equal(schema.color, undefined, product.slug);
+      assert.equal(schema.material, undefined, product.slug);
+      for (const item of [product, ...peers]) {
+        assert.ok(!schema.description.toLowerCase().includes(item.color.toLowerCase()), item.slug);
+      }
+      const facts = product.typeLabel === "Beanie"
+        ? [product.blank, product.fit] : [`${product.weightOz} oz ${product.fabricType}`, product.fit];
+      for (const fact of facts) {
+        assert.ok(schema.description.includes(fact), `${product.slug}: missing shared fact`);
+        assert.ok(page.includes(`<li>${fact}.`) || page.includes(`<li>Blank: ${fact}.`), `${product.slug}: not visible`);
+      }
+    } else {
+      assert.equal(schema.description, product.description, product.slug);
+    }
     assert.equal(local.length, product.variants.length, product.slug);
     for (const variant of local) {
       assert.equal(variant.material, product.composition, product.slug);

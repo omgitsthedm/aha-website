@@ -32,4 +32,13 @@ export async function handleProductPage(request, { catalog = currentCatalog, fet
 
 export default (request) => handleProductPage(request);
 
-export const config = { path: ["/shop/:slug", "/shop/:slug/"], preferStatic: true };
+export const config = {
+  path: ["/shop/:slug", "/shop/:slug/"],
+  preferStatic: true,
+  // Functions run before _redirects. Leave these exact old category URLs to
+  // the redirects generated from moved in src/data/site.ts.
+  excludedPath: [
+    "/shop/t-shirts", "/shop/t-shirts/",
+    "/shop/hoodies-sweatshirts", "/shop/hoodies-sweatshirts/",
+  ],
+};

@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
-import {recordProgress,supplierMilestone,progressStillDue} from '../server/orders/lifecycle.mjs';
+import {recordProgress,supplierMilestone,progressStillDue,observeSupplier} from '../server/orders/lifecycle.mjs';
+import {createFulfillmentService} from '../server/fulfillment/service.mjs';
+import {listOrders,overview} from '../server/admin/orders.mjs';
+import {runCommerceMonitor} from '../server/operations/commerce.mjs';
 import {quantitiesDelivered,trackerObservation,applyTracker,runTracking} from '../server/orders/tracking.mjs';
 import {handleOrderRequest} from '../server/orders/requests.mjs';
-import {orderStatusUrl,stageFor} from '../server/orders/status.mjs';
+import {expectedFromSupplier,expectedShipTime,productionDeadline} from '../server/orders/deadlines.mjs';
+import {orderStatusUrl,stageFor,handleOrderStatus} from '../server/orders/status.mjs';
 import {createNetlifyRepository} from '../server/fulfillment/repository.mjs';
 import {renderShipment,renderProgress} from '../server/notifications/templates.mjs';
 import {reviewRequestCandidates,stillDue} from '../server/notifications/customer-emails.mjs';
@@ -152,4 +156,182 @@ test('queued progress is skipped after financial changes and newer stages',async
   }
   await recordProgress(db,env,id,'creating');await recordProgress(db,env,id,'ready');
   await service.dispatch();assert.equal(sends,1);
+});
+
+async function submittedOrder(t) {
+  const { db } = await fixture(t);
+  const provider = { OrderId: 'SUPPLIER1', StoreSystemOrderId: id };
+  const sent = [], alerts = [], mutations = [];
+  const configured = {get: key => env.get(key) ?? ({
+    AHA_FULFILLMENT_START_AT: '2025-01-01T00:00:00Z', AHA_OWNER_EMAIL: 'owner@example.com', AHA_TRACKING_ENABLED: 'false',
+  }[key]) ?? 'true'};
+  await db.sql`INSERT INTO aha_checkout_sessions (checkout_id,token_sha256,state,currency,cart_json,shipping_address_json,order_payload_json,
+      subtotal_cents,shipping_cents,tax_cents,total_cents,order_idempotency_key,expires_at,square_order_id,square_payment_id)
+    VALUES (${id},${id},'completed','USD','[]','{}','{}',5800,0,0,5800,${id},now(),${id},'P')`;
+  await db.sql`UPDATE aha_fulfillment_square_events SET processed_at=now() WHERE square_payment_id='P'`;
+  await db.sql`INSERT INTO aha_order_financials(square_order_id,square_payment_id,payment_state) VALUES(${id},'P','COMPLETED')`;
+  await db.sql`UPDATE aha_fulfillment_orders SET apliiq_order_id=${provider.OrderId}, payment_created_at=now()`;
+  const repository = createNetlifyRepository(db);
+  const block = name => async () => { mutations.push(name); throw new Error('unexpected operation'); };
+  const service = createFulfillmentService({
+    repository, config: {enabled:'true'},
+    observeProvider:(order, source) => observeSupplier(db, configured, order, source),
+    square:{updateShipment:block('shipment'),refundPayment:block('refund')},
+    apliiq:{listOrders:async () => [provider],createOrder:block('submission')},
+  });
+  const notification = createNotificationService({
+    repository:createNotificationRepository(db),
+    gateway:{ send:async message => {
+      sent.push(message.idempotencyKey.split(':').at(-1));
+      return {id:'message-' + sent.length};
+    } },
+    config:{enabled:true,apiKey:'test',from:'test',replyTo:'test'},
+    progressDue:row => progressStillDue(db,row),
+  });
+  const emit = async (status, poll = false) => {
+    provider.Status = status;
+    if (poll) await service.runScheduled();
+    else await service.receiveApliiqFulfillment({providerOrderId:id});
+  };
+  const dispatch = async () => { await notification.dispatch(); await notification.dispatch(); };
+  const report = () => runCommerceMonitor({db,env:configured,mailer:{
+    send:async message => { alerts.push(message.subject); return {id:'local-alert'}; },
+  }});
+  const status = async () => (await handleOrderStatus(new Request(orderStatusUrl(id,env)),{db, env})).json();
+  t.after(() => assert.deepEqual(mutations,[]));
+  return {db,repository,emit,dispatch,report,status,sent,alerts,provider};
+}
+
+for (const [status, stage, poll] of [['Cancelled','In Production',true],['Canceled','Ready To Ship',false],['Attention','New',false]]) {
+  test('supplier '+status+' blocks stale progress and calls for review once',async t=>{
+    const x = await submittedOrder(t);
+    await x.emit(stage); await x.emit(status,poll); await x.emit(status,poll);
+    assert.equal((await x.status()).stage,'review');
+    assert.deepEqual((await x.report()).problems,[{code:'fulfillment_attention',count:1}]);
+    await x.report(); assert.equal(x.alerts.length,1);
+    const [order] = await listOrders(x.db);
+    assert.equal(order.flags[0].code,'attention');
+    if(status!=='Attention') assert.match(order.flags[0].message,/Square refund separately/);
+    await x.dispatch();
+    assert.deepEqual(x.sent,status==='Attention'?[]:['delayed']);
+    const [payment] = await x.db.sql`SELECT payment_state,refund_state FROM aha_order_financials`;
+    assert.deepEqual(payment,{payment_state:'COMPLETED',refund_state:'none'});
+    assert.equal((await x.repository.listUncertain()).length,0);
+  });
+}
+
+for (const [pause, next, resumed] of [[' On Hold ','In Production','creating'],['Payment Pending','Ready To Ship','ready'],['Failed','In Production','creating']]) {
+  test('supplier '+pause+' stays under review until a verified '+next+' update',async t=>{
+    const x=await submittedOrder(t);
+    await x.emit('In Production');
+    const [first]=await x.db.sql`SELECT * FROM aha_order_notifications WHERE kind='order_progress'`;
+    await x.emit(pause,true); await x.emit(pause);
+    await x.emit(''); await x.emit('Unsupported status',true);
+    assert.equal(await progressStillDue(x.db,first),false);
+    assert.equal((await x.status()).stage,'review');
+    assert.equal((await overview(x.db)).ordersNeedingAttention,1);
+    assert.equal((await listOrders(x.db))[0].flags[0].code,'supplier_paused');
+    assert.equal((await x.repository.attentionRows()).length,1);
+    assert.equal((await x.repository.listUncertain()).length,1);
+    await x.dispatch();
+    assert.deepEqual(x.sent,['delayed']);
+    await x.db.sql`UPDATE aha_order_notifications SET created_at=now()-interval '1 hour' WHERE id=${first.id}`;
+    assert.deepEqual((await x.report()).problems,[{code:'fulfillment_attention',count:1}]);
+    const [parked]=await x.db.sql`SELECT attempt_count,state FROM aha_order_notifications WHERE id=${first.id}`;
+    assert.deepEqual(parked,{attempt_count:0,state:'pending'});
+    await x.emit(next,true); await x.emit(next,true);
+    await x.dispatch();
+    assert.deepEqual(x.sent,['delayed',resumed]);
+    assert.equal((await x.status()).stage,resumed);
+    assert.equal((await overview(x.db)).ordersNeedingAttention,0);
+    assert.deepEqual((await x.report()).problems,[]);
+  });
+}
+
+test('brief pause resolved before dispatch sends only the verified current stage',async t=>{
+  const x=await submittedOrder(t);
+  await x.emit('New'); await x.emit('On Hold'); await x.emit('In Production',true);
+  await x.dispatch();
+  assert.deepEqual(x.sent,['creating']);
+  await x.emit('On Hold'); await x.emit('In Production'); await x.dispatch();
+  assert.deepEqual(x.sent,['creating']);
+});
+
+test('a refund during a supplier pause suppresses the delayed and parked messages',async t=>{
+  const x=await submittedOrder(t);
+  await x.emit('New'); await x.emit('On Hold');
+  await x.db.sql`UPDATE aha_order_financials SET refund_state='refunded'`;
+  await x.dispatch(); await x.emit('In Production',true); await x.dispatch();
+  assert.deepEqual(x.sent,[]);
+  assert.equal((await x.status()).stage,'refunded');
+});
+
+test('a date-only supplier promise covers the whole day in either supported notation',()=>{
+  const end='2026-12-17T23:59:59.999Z';
+  assert.equal(expectedShipTime('12/17/2026'),end);
+  assert.equal(expectedShipTime('2026-12-17'),end);
+  assert.equal(expectedShipTime('12/7/2026'),'2026-12-07T23:59:59.999Z');
+  assert.equal(expectedShipTime('2026-12-17T11:42:00-07:00'),'2026-12-17T18:42:00.000Z');
+  assert.equal(expectedShipTime(new Date(end)),end);
+  assert.equal(expectedFromSupplier({ExpectedShipDate:' ',ExpectedDate:'2026-12-17'}),end);
+  for (const bad of [null,'',undefined,'2/30/2026','2026-02-30','bad date',new Date(NaN)]) assert.equal(expectedShipTime(bad),null);
+  assert.equal(productionDeadline(null),null);
+  const provider = {Status:'In Production',ExpectedShipDate:'2026-12-17'};
+  const record = {state:'submitted_reconciled'};
+  assert.equal(supplierMilestone(record,provider,Date.parse(end)),'creating');
+  assert.equal(supplierMilestone(record,provider,Date.parse(end)+1),'delayed');
+});
+
+test('a missed ship date parks a queued positive update and recovery clears the delay without another order',async t=>{
+  const x=await submittedOrder(t);
+  const future=new Date(Date.now()+86400000*8).toISOString().slice(0,10);
+  x.provider.ExpectedShipDate=future;
+  await x.emit('In Production');
+  const [creating] = await x.db.sql`SELECT * FROM aha_order_notifications WHERE kind='order_progress'`;
+  assert.equal(await progressStillDue(x.db,creating),true);
+  x.provider.ExpectedShipDate='2001-02-03';
+  await x.emit('In Production',true);
+  await x.emit('In Production');
+  assert.equal((await x.status()).stage,'delayed');
+  assert.equal(await progressStillDue(x.db,creating),false);
+  const [row] = await x.db.sql`SELECT provider_expected_at FROM aha_fulfillment_orders WHERE square_order_id=${id}`;
+  assert.equal(new Date(row.provider_expected_at).toISOString(),'2001-02-03T23:59:59.999Z');
+  await x.dispatch();
+  assert.deepEqual(x.sent,['delayed']);
+  x.provider.ExpectedShipDate=future;
+  await x.emit('Ready To Ship',true);
+  assert.equal((await x.status()).stage,'ready');
+  await x.dispatch();
+  assert.deepEqual(x.sent,['delayed','ready']);
+});
+
+test('an expired production window stays visible without a status and never overrides a final result',async t=>{
+  const x=await submittedOrder(t);
+  await x.emit('In Production');
+  const [item]=await x.db.sql`SELECT * FROM aha_order_notifications WHERE kind='order_progress'`;
+  await x.db.sql`UPDATE aha_fulfillment_orders SET provider_expected_at=NULL,provider_status=NULL,payment_created_at=now()-interval '60 days'`;
+  assert.equal((await x.status()).stage,'delayed');
+  assert.equal(await progressStillDue(x.db,item),false);
+  for (const [patch,expected] of [
+    [{refund_state:'refunded'},'refunded'],[{cancellation_state:'cancelled'},'cancelled'],
+    [{dispute_state:'open'},'review'],[{provider_status:'On Hold'},'review'],
+    [{state:'shipped_partial'},'partial'],[{state:'shipped'},'shipped'],
+    [{state:'shipped',delivered_at:new Date()},'delivered'],
+  ]) assert.equal(stageFor({state:'submitted_accepted',provider_expected_at:'2001-02-03',...patch}),expected);
+});
+
+test('a newer date or refund cancels an unsent delay notice',async t=>{
+  const x=await submittedOrder(t);
+  x.provider.ExpectedShipDate='2001-02-03';
+  await x.emit('In Production');
+  const [late]=await x.db.sql`SELECT * FROM aha_order_notifications WHERE kind='order_progress'`;
+  assert.equal(await progressStillDue(x.db,late),true);
+  x.provider.ExpectedShipDate=new Date(Date.now()+86400000*8).toISOString();
+  await x.emit('In Production');
+  assert.equal((await x.status()).stage,'creating');
+  assert.equal(await progressStillDue(x.db,late),false);
+  await x.db.sql`UPDATE aha_order_financials SET refund_state='refunded'`;
+  await x.dispatch();
+  assert.deepEqual(x.sent,[]);
+  assert.equal((await x.status()).stage,'refunded');
 });

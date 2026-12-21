@@ -4,6 +4,8 @@
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { AHA_FULFILLMENT_CATALOG } from "../fulfillment/catalog.mjs";
 import { SITE_ORIGIN } from "../platform/client.mjs";
+import { SUBMITTED_STATES, supplierMilestone, supplierPaused } from "./supplier-pause.mjs";
+import { expectedShipTime, productionDeadline } from "./deadlines.mjs";
 
 // AHA_ORDER_LINK_SECRET if set; otherwise a key derived (HKDF, separate purpose)
 // from the Square webhook signature key every production deploy already has.
@@ -48,12 +50,14 @@ export function stageFor(row) {
   if (!row) return "paid";
   if (row.refund_state === "refunded") return "refunded";
   if (row.cancellation_state === "cancelled") return "cancelled";
-  if (["held", "attention", "uncertain"].includes(row.state) || row.dispute_state === "open" || ["partial", "pending", "failed"].includes(row.refund_state)) return "review";
+  if (["held", "attention", "uncertain"].includes(row.state) || supplierPaused(row)
+    || row.dispute_state === "open" || ["partial", "pending", "failed"].includes(row.refund_state)) return "review";
   if (row.delivered_at && row.state === "shipped") return "delivered";
   if (row.state === "shipped") return "shipped";
   if (["shipped_partial", "ready_to_ship"].includes(row.state)) return "partial";
-  if (String(row.provider_status).toLowerCase() === "in production") return "creating";
-  if (String(row.provider_status).toLowerCase() === "ready to ship") return "ready";
+  const milestone = supplierMilestone(row, { Status: row.provider_status });
+  if (SUBMITTED_STATES.includes(row.state) && milestone === "delayed") return "delayed";
+  if (milestone === "creating" || milestone === "ready") return milestone;
   if (String(row.state).startsWith("submitted") || row.apliiq_order_id) return "production";
   return "paid";
 }
@@ -80,13 +84,27 @@ export async function handleOrderStatus(request, { db, env }) {
   const orderId = url.searchParams.get("o") ?? "";
   // A wrong link and an unknown order look the same.
   if (!verifyOrderToken(orderId, url.searchParams.get("k"), env)) return reply({ error: "We couldn't find that order. Use the link in your order email." }, 404);
-  let [row] = await db.sql`SELECT f.state, f.provider_status, f.delivered_at, f.apliiq_order_id, f.apliiq_payload, f.submitted_items, f.tracking, f.payment_created_at, f.created_at,
+  let [row] = await db.sql`SELECT f.state, f.provider_status, f.provider_expected_at, f.delivered_at, f.apliiq_order_id, f.apliiq_payload, f.submitted_items, f.tracking, f.payment_created_at, f.created_at,
     m.refund_state, m.dispute_state, m.cancellation_state FROM aha_fulfillment_orders f
     LEFT JOIN aha_order_financials m USING(square_order_id) WHERE f.square_order_id = ${orderId}`;
   if (!row) {
-    const [paid] = await db.sql`SELECT c.cart_json, c.order_payload_json, c.updated_at,m.refund_state,m.dispute_state,m.cancellation_state FROM aha_checkout_sessions c LEFT JOIN aha_order_financials m USING(square_order_id) WHERE c.square_order_id = ${orderId} AND c.state = 'completed' LIMIT 1`;
+    const [paid] = await db.sql`SELECT c.cart_json, c.order_payload_json, (c.shipping_address_json->>'country' = 'US') AS domestic, c.updated_at,m.refund_state,m.dispute_state,m.cancellation_state FROM aha_checkout_sessions c LEFT JOIN aha_order_financials m USING(square_order_id) WHERE c.square_order_id = ${orderId} AND c.state = 'completed' LIMIT 1`;
     if (paid) row = { ...paid, state: "paid", apliiq_payload: { order_number: json(paid.order_payload_json, {}).reference_id }, payment_created_at: paid.updated_at, submitted_items: json(paid.cart_json, []).map((item) => ({ title: item.title ?? AHA_FULFILLMENT_CATALOG[item.variationId]?.title ?? "Your piece", size: item.size, quantity: item.quantity })) };
   }
   if (!row) return reply({ error: "We couldn’t find that order." }, 404);
-  return reply(customerView(orderId, row));
+  // The client may show a domestic arrival window only with a confirmed
+  // U.S. destination. Do not put an address or country on either response.
+  const view = customerView(orderId, row);
+  const domestic = row.domestic === true || json(row.apliiq_payload, {})?.shipping_address?.country_code === "US";
+  if (!["paid", "production", "creating"].includes(view.stage)) return reply(view);
+  // A later production estimate supersedes the general calendar. An earlier
+  // date must not make the customer promise more optimistic. Share only the day.
+  const ordinary = productionDeadline(view.paidAt);
+  const expected = expectedShipTime(row.provider_expected_at);
+  const revised = SUBMITTED_STATES.includes(row.state) && ordinary && expected && expected > ordinary;
+  return reply({
+    ...view,
+    ...(domestic ? { domesticEstimate: true } : {}),
+    ...(revised ? { revisedShipDay: expected.slice(0, 10) } : {}),
+  });
 }

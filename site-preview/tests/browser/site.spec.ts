@@ -130,9 +130,14 @@ test("contact preserves a failed request and confirms only an accepted submissio
   await page.getByLabel("How can we help").fill("Local automated verification. Do not send this message.");
   await page.getByRole("button", {name:"Send message"}).click();
   await expect(page.locator("#form-status")).toContainText("couldn’t confirm receipt");
+  await expect(page.locator("#form-status")).toBeInViewport({ratio:1});
   await expect(page.getByLabel("Your name")).toHaveValue("Preview Tester");
   await expect(page.locator("[data-support-fallback]")).toHaveAttribute("href", /^mailto:info@afterhoursagenda.com/);
   await expect(page.locator("#brief-result")).toBeHidden();
+  await page.getByLabel("How can we help").fill("Updated request for support after a retry.");
+  const link = new URL((await page.locator("[data-support-fallback]").getAttribute("href"))!);
+  expect(link.searchParams.get("body")).toContain("Updated request for support");
+  expect(link.searchParams.get("body")).not.toContain("Local automated verification");
   await page.getByRole("button", {name:"Send message"}).click();
   await expect(page.locator("#result-title")).toHaveText("Your message has been received.");
   await expect(page.locator("#result-title")).toBeFocused();
@@ -143,6 +148,46 @@ test("contact preserves a failed request and confirms only an accepted submissio
   expect((requests[1] as {challenge:string}).challenge).toBe("local-challenge-2");
   expect(challenges).toHaveLength(2);
 });
+test("contact keeps edits across an interrupted connection or a late confirmation", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.addInitScript(() => localStorage.setItem("aha-cookie-choices-v1", JSON.stringify({analytics:false,marketing:false,at:Date.now()})));
+  await page.route("**/api/support/challenge", route => route.fulfill({json:{
+    token:"local",earliestSubmitAt:new Date(0).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),
+  }}));
+  for (const kind of ["saved", "conflict"]) {
+    let calls = 0;
+    await page.route("**/api/support", async route => {
+      calls++;
+      if (kind === "conflict" && calls === 1) return route.abort("internetdisconnected");
+      if (kind === "conflict") return route.fulfill({status:409,json:{code:"earlier_version"}});
+      await page.getByLabel("How can we help").fill("Keep this revised message.");
+      return route.fulfill({json:{ok:true,caseId:"saved-before-edit"}});
+    });
+    await page.goto("/contact/?topic=order");
+    await page.getByLabel("Your name").fill("Preview Tester");
+    await page.getByLabel("Your email").fill("preview@example.com");
+    const field = page.getByLabel("How can we help");
+    const send = page.getByRole("button",{name:"Send message"});
+    await field.fill("This is the first version.");
+    await send.click();
+    if (kind === "conflict") {
+      await expect(page.locator("#form-status")).toContainText("couldn’t confirm receipt");
+      await expect(page.locator("#form-status")).toBeInViewport({ratio:1});
+      await field.fill("Keep this revised message.");
+      await send.click();
+    }
+    await expect(page.locator("#form-status")).toContainText("earlier version");
+    await expect(field).toHaveValue("Keep this revised message.");
+    await expect(page.locator("#brief-result")).toBeHidden();
+    await expect(page.locator("#brief-form button[type=submit]")).toBeHidden();
+    const url = new URL((await page.locator("[data-support-fallback]").getAttribute("href"))!);
+    expect(url.searchParams.get("body")).toContain("Keep this revised message.");
+    await page.locator("#brief-form").evaluate(el => (el as HTMLFormElement).requestSubmit());
+    expect(calls).toBe(kind === "conflict" ? 2 : 1);
+    await page.unroute("**/api/support");
+  }
+});
+
 test("all content, menu and contact fallback work without JavaScript", async ({
   browser,
 }) => {

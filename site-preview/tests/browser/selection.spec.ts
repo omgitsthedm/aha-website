@@ -92,6 +92,65 @@ test("cart: Meta-recovered selections merge safely into the existing bag and cle
   await expect(page.locator("[data-quote]")).toBeVisible();
 });
 
+test("a second visit to the same shopping link does not add a second hoodie, while an explicit add does", async ({ page }) => {
+  const hoodie = products.find(p => p.slug === "insomniac-ss4500-black")!;
+  const xl = hoodie.variants.find(v => v.size === "XL")!;
+  const path = "/checkout/?products=" + xl.id + "%3A1&utm_source=instagram";
+  for (const link of [path, path, path.replace(xl.id, xl.sku)]) {
+    await page.goto(link);
+    await expect(page).toHaveURL(/\/checkout\/\?utm_source=instagram$/);
+    await expect(page.locator(".bag-line select")).toHaveValue("1");
+    await expect(page.locator("[data-cart-subtotal]")).toHaveText("$58.00");
+  }
+  await page.goto("/shop/" + hoodie.slug + "/");
+  await page.getByRole("radio", { name:"XL", exact:true }).check();
+  await page.getByRole("button", { name:"Add to bag" }).click();
+  await expect(page.locator("[data-cart-add-status]")).toContainText("added");
+  await page.goto("/checkout/");
+  await expect(page.locator(".bag-line select")).toHaveValue("2");
+  await expect(page.locator("[data-cart-subtotal]")).toHaveText("$116.00");
+});
+
+test("reminders preserve larger and unrelated quantities, strip private query fields and explain partial results", async ({ page }) => {
+  const [a, b] = products.find(p => p.slug === "insomniac-ss4500-black")!.variants;
+  if (!a || !b) throw new Error("Two active hoodie sizes are needed for this test.");
+  await page.setViewportSize({ width:320, height:740 });
+  await page.goto("/checkout/?products=" + a.id + ":3," + b.id + ":2");
+  await expect(page.locator("[data-cart-subtotal]")).toHaveText("$290.00");
+  await page.goto("/checkout/?bag=" + a.id + ":1,retired:1&email=example&coupon=X&utm_source=email&gclid=demo");
+  await expect(page).toHaveURL(/\/checkout\/\?utm_source=email&gclid=demo$/);
+  await expect(page.locator(".bag-line select").first()).toHaveValue("3");
+  await expect(page.locator(".bag-line select").last()).toHaveValue("2");
+  await expect(page.locator("[data-cart-subtotal]")).toHaveText("$290.00");
+  const msg = page.locator("[data-checkout-message]");
+  await expect(msg).toBeVisible();
+  await expect(msg).toContainText("higher quantity");
+  await expect(msg).toContainText("no longer available");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto("/checkout/?bag=" + a.id + ":0," + b.id + ":-1");
+  await expect(msg).toBeVisible();
+  await expect(page.locator("[data-cart-subtotal]")).toHaveText("$290.00");
+});
+
+test("a payment in progress takes priority over a new bag link", async ({ page }) => {
+  const [a, b] = products.find(p => p.slug === "insomniac-ss4500-black")!.variants;
+  if (!a || !b) throw new Error("Two active hoodie sizes are needed for this test.");
+  await page.addInitScript(id => {
+    localStorage.setItem("aha-cart-v2", JSON.stringify([{ variationId:id, quantity:1 }]));
+    localStorage.setItem("aha-pending-payment-v1", JSON.stringify({checkoutId:"waiting", checkoutToken:"test-only", idempotencyKey:"test-key", createdAt:Date.now(), scope:"bag"}));
+  }, a.id);
+  let submissions = 0;
+  await page.route("**/api/checkout/status?**", route => route.fulfill({json:{state:"pending"}}));
+  await page.route("**/api/checkout/pay", route => { submissions++; return route.abort(); });
+  await page.goto("/checkout/?bag=" + b.id + ":2");
+  await expect(page).toHaveURL(/\/checkout\/$/);
+  await expect(page.locator("[data-quote]")).toBeDisabled();
+  await expect(page.locator("[data-checkout-message]")).toContainText("Your bag hasn’t changed");
+  await expect(page.locator(".bag-line")).toHaveCount(1);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("aha-cart-v2") || "[]"))).toEqual([{ variationId:a.id, quantity:1 }]);
+  expect(submissions).toBe(0);
+});
+
 test("cart: retired or malicious recovered selections cannot become a bag line or provider request", async ({ page }) => {
   // Keep this provider-write assertion focused: default-on measurement is covered separately.
   await page.addInitScript(() => localStorage.setItem("aha-cookie-choices-v1", JSON.stringify({analytics:false,marketing:false,at:Date.now()})));
@@ -101,6 +160,7 @@ test("cart: retired or malicious recovered selections cannot become a bag line o
   await expect(page.locator(".bag-line")).toHaveCount(0);
   await expect(page.locator("[data-cart-empty]")).toBeVisible();
   await expect(page.locator("[data-checkout-message]")).toContainText("no longer available");
+  await expect(page.locator("[data-checkout-message]")).toBeVisible();
   expect(writes).toEqual([]);
 });
 

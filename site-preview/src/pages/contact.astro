@@ -139,9 +139,10 @@ import { brand, topics } from "../data/site";
           * Required. We use these details to answer your request.
         </p>
         <div hidden aria-hidden="true"><label>Company<input name="company" tabindex="-1" autocomplete="off" /></label></div>
-        <button class="button" type="submit">
-          Send message
-        </button>
+        <div class="actions">
+          <button class="button" type="submit">Send message</button>
+          <a class="text-link" data-support-fallback hidden>Open this message in your email app</a>
+        </div>
       </form>
       <div class="brief-result" id="brief-result" hidden>
         <h3 id="result-title" tabindex="-1">Your message has been received.</h3>
@@ -156,6 +157,12 @@ import { brand, topics } from "../data/site";
     const result = document.querySelector<HTMLElement>("#brief-result")!;
     const topic = document.querySelector<HTMLSelectElement>("#topic")!;
     const status = document.querySelector<HTMLElement>("#form-status")!;
+    const fallback = form.querySelector<HTMLAnchorElement>("[data-support-fallback]")!;
+    function refreshEmail() {
+      if (!fallback.hidden) fallback.href = createBrief(Object.fromEntries(new FormData(form))).url;
+    }
+    form.addEventListener("input", refreshEmail);
+    form.addEventListener("change", refreshEmail);
     form.hidden = false;
     const requested = new URLSearchParams(location.search).get("topic");
     if (
@@ -165,6 +172,14 @@ import { brand, topics } from "../data/site";
       topic.value = requested;
     const requestId = crypto.randomUUID();
     let sending = false;
+    let savedEarlierVersion = false;
+    const retryMessage = "We couldn’t confirm receipt. Your message is still here. Try again or email us directly.";
+    function keepEdits() {
+      savedEarlierVersion = true;
+      status.textContent = "We saved an earlier version. Your changes are still here. Use the email link to send your changes.";
+      fallback.hidden = false;
+      refreshEmail();
+    }
     type SupportChallenge = { token: string; earliestSubmitAt: string; expiresAt: string };
     async function requestChallenge(): Promise<SupportChallenge | null> {
       try {
@@ -199,7 +214,7 @@ import { brand, topics } from "../data/site";
     }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (sending) return;
+      if (sending || savedEarlierVersion) return;
       const values = Object.fromEntries(new FormData(form));
       const errors = validateBrief(values);
       for (const name of ["name", "email", "message"]) {
@@ -217,7 +232,7 @@ import { brand, topics } from "../data/site";
         return;
       }
       status.textContent = "";
-      const prepared = createBrief(values);
+      fallback.hidden = true;
       const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
       sending = true;
       button.disabled = true;
@@ -229,27 +244,35 @@ import { brand, topics } from "../data/site";
           body: JSON.stringify({ ...values, requestId, challenge }), signal: AbortSignal.timeout(15_000),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.ok !== true) throw new Error(data.error || "We couldn’t confirm receipt. Your message is still here. Try again or email us directly.");
+        if (response.status === 409 && data?.code === "earlier_version") {
+          keepEdits();
+          return;
+        }
+        if (!response.ok || data?.ok !== true) throw new Error(typeof data?.error === "string" && data.error ? data.error : retryMessage);
+        // The shopper may have kept typing while the first version was in transit.
+        const current = new FormData(form);
+        if (Object.entries(values).some(([name, value]) => current.get(name) !== value)) {
+          keepEdits();
+          return;
+        }
         if (data.caseId) document.getElementById("result-title")!.textContent = `Your message is saved. Case ${data.caseId}.`;
         form.hidden = true;
         result.hidden = false;
         document.getElementById("result-title")!.focus();
       } catch (error) {
         challengePromise = requestChallenge();
-        status.textContent = error instanceof Error && error.name !== "TimeoutError" ? error.message : "We couldn’t confirm receipt. Your message is still here. Try again or email us directly.";
-        let fallback = form.querySelector<HTMLAnchorElement>("[data-support-fallback]");
-        if (!fallback) {
-          fallback = document.createElement("a");
-          fallback.dataset.supportFallback = "";
-          fallback.className = "text-link";
-          fallback.textContent = "Open this message in your email app";
-          form.append(fallback);
-        }
-        fallback.href = prepared.url;
+        status.textContent = error instanceof Error && error.name === "Error" ? error.message : retryMessage;
+        fallback.hidden = false;
+        refreshEmail();
       } finally {
         sending = false;
-        button.disabled = false;
+        button.hidden = savedEarlierVersion;
+        button.disabled = savedEarlierVersion;
         button.textContent = "Send message";
+        // Leave a customer who has returned to editing a field where they are.
+        if (!fallback.hidden && (document.activeElement === document.body || document.activeElement === button)) {
+          status.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       }
     });
   </script>

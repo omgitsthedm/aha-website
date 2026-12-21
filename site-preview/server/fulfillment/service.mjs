@@ -1,5 +1,7 @@
 import { AHA_FULFILLMENT_CATALOG } from "./catalog.mjs";
 import { sha256 } from "./crypto.mjs";
+import { expectedFromSupplier } from "../orders/deadlines.mjs";
+import { observedStatus } from "../orders/supplier-pause.mjs";
 
 const TERMINAL_PROVIDER_STATES = new Set(["cancelled", "canceled", "attention"]);
 
@@ -473,20 +475,20 @@ export function createFulfillmentService({ repository, square, apliiq, confirmPa
   async function applyProviderOrder(record, providerOrder, callbackStatus, deadline) {
     const squareOrderId = record.square_order_id;
     const providerState = String(providerOrder.Status ?? "").trim().toLowerCase();
-    await observeProvider(record, providerOrder);
+    const status = observedStatus(record, providerState);
     // A stale supplier update cannot undo confirmed delivery or resend mail.
     // Financial reconciliation remains independent of supplier progress.
     if (record.state === "shipped" && record.delivered_at) return { outcome: "already_known", state: "delivered" };
+    await repository.saveProviderObservation?.(squareOrderId, expectedFromSupplier(providerOrder), {
+      garment: providerOrder.AwaitingGarment === true, artwork: providerOrder.AwaitingArtwork === true, supplies: providerOrder.AwaitingSupplies === true,
+    }, status || null);
+    // Store the observed status before the outbox can run. Keep the order
+    // eligible for reconciliation until the transaction recording mail succeeds.
+    await observeProvider(record, providerOrder);
     if (TERMINAL_PROVIDER_STATES.has(providerState)) {
       await repository.setProviderState({ squareOrderId, providerStatus: providerState, state: "attention" });
       return { outcome: "attention" };
     }
-    const expectedValue = providerOrder.ExpectedShipDate ?? providerOrder.ExpectedDate;
-    const expectedDate = expectedValue ? new Date(expectedValue) : null;
-    if(expectedDate && typeof expectedValue==='string' && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(expectedValue)) expectedDate.setUTCHours(23,59,59,999);
-    await repository.saveProviderObservation?.(squareOrderId, expectedDate && Number.isFinite(expectedDate.getTime()) ? expectedDate.toISOString() : null, {
-      garment: providerOrder.AwaitingGarment === true, artwork: providerOrder.AwaitingArtwork === true, supplies: providerOrder.AwaitingSupplies === true,
-    });
     const items = record.submitted_items;
     const quantities = shippedQuantities(providerOrder, items, callbackStatus);
     const expectedBySku = items.reduce((sum, item) => ({ ...sum, [item.sku]: (sum[item.sku] ?? 0) + item.quantity }), {});
@@ -496,7 +498,7 @@ export function createFulfillmentService({ repository, square, apliiq, confirmPa
       && (notice.Items ?? []).some((item) => Number(item.Quantity ?? item.quantity)>0 && items.some((expected) => expected.sku === (item.SKU ?? item.sku))));
     if (!notices.length) {
       if (["submitting", "uncertain", "submitted_processed", "submitted_accepted", "submitted_reconciled"].includes(record.state)) {
-        await repository.setProviderState({ squareOrderId, providerStatus: providerState || "unknown", state: "submitted_reconciled" });
+        await repository.setProviderState({ squareOrderId, providerStatus: status || "unknown", state: "submitted_reconciled" });
       }
       return { outcome: "pending" };
     }

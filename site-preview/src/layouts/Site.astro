@@ -229,8 +229,36 @@ const schema = {
       </div>
     </footer>
     {path.startsWith("/shop/") && path !== "/shop/" && <ProductTools />}
+    {(path === "/checkout/" || (path.startsWith("/shop/") && path !== "/shop/")) &&
+      <dialog class="fit-dialog" id="save-bag" aria-labelledby="save-bag-heading">
+        <form method="dialog" class="fit-form">
+          <div class="fit-head"><h2 id="save-bag-heading">Save your bag</h2></div>
+          <p>Your items are still here. Allow storage for this site and try again to save them for checkout.</p>
+          <div class="bag-backup">
+            <label for="bag-link">Or copy your bag link and open it in another browser.</label>
+            <input id="bag-link" readonly hidden aria-label="Bag link" />
+            <button type="button" class="button button-secondary" aria-live="polite">Copy bag link</button>
+          </div>
+          <p role="status" hidden>Still unable to save. Your items are here while this page stays open.</p>
+          <button class="button" type="button" autofocus>Try again</button>
+          <button class="text-button" type="submit">Go back</button>
+        </form>
+      </dialog>}
     <Consent />
     <script src="../scripts/cart-count.ts"></script>
 
   </body>
 </html>
+
+<style is:global>
+  #save-bag .fit-form { grid-template-columns: minmax(0, 1fr); }
+  .bag-backup { font-size: .9rem; line-height: 1.6; }
+  .bag-backup button { width: 100%; min-height: 44px; margin-top: .75rem; }
+  .bag-backup input:not([hidden]) { display: block; width: 100%; min-width: 0; min-height: 48px; margin-top: .5rem; padding: .75rem; border: 1px solid var(--ink); color: var(--ink); background: var(--paper); font: 1rem var(--body); }
+  @media (max-height: 480px) and (min-width: 570px) {
+    #save-bag { width: min(660px, calc(100vw - 44px)); }
+    #save-bag .fit-form { padding: 1rem; gap: .5rem; grid-template-columns: 1fr 1fr; }
+    #save-bag .fit-head, #save-bag .fit-form > p, #save-bag .bag-backup { grid-column: 1 / -1; }
+    #save-bag .bag-backup button { margin-top: .4rem; }
+  }
+</style>

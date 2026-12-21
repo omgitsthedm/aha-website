@@ -1,3 +1,5 @@
+import { PAUSED_STATUSES, SUBMITTED_STATES } from "../orders/supplier-pause.mjs";
+
 // A reviewed failed payment remains held. The acknowledgment applies only
 // while every local record is unchanged and no later Square event arrived.
 export async function reviewedFailedPayments(db) {
@@ -31,6 +33,7 @@ export async function reviewedFailedPayments(db) {
     FROM (SELECT count(*) FILTER (WHERE created_at > now() - interval '1 day') AS today,
                  count(*) FILTER (WHERE created_at > now() - interval '7 days') AS week,
                  count(*) FILTER (WHERE state IN ('held','attention','uncertain') OR
+                    (state=ANY(${SUBMITTED_STATES}::text[]) AND lower(trim(provider_status))=ANY(${PAUSED_STATUSES}::text[])) OR
                     (state <> 'shipped' AND provider_expected_at < now())) AS attention
           FROM aha_fulfillment_orders WHERE state <> 'ignored') counts
     LEFT JOIN reviewed ON true

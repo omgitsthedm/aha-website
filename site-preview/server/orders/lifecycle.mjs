@@ -1,5 +1,6 @@
 import { orderStatusUrl } from './status.mjs';
-import { productionDeadline } from './deadlines.mjs';
+import { supplierMilestone, supplierPaused } from './supplier-pause.mjs';
+export { supplierMilestone };
 
 export const PROGRESS = {
   accepted: { rank: 10, heading: 'Your order is with the maker.', message: 'Your order has been received by our production partner. Your garments and artwork are being prepared.' },
@@ -10,20 +11,6 @@ export const PROGRESS = {
   delivery_issue: { rank: 0, heading: 'Your shipment needs attention.', message: 'The carrier reported a delivery problem or a return to sender. Check your tracking and contact us through your order page so we can help.' },
 };
 
-export function supplierMilestone(record, provider, now = Date.now()) {
-  const state = String(provider?.Status ?? '').trim().toLowerCase();
-  if (['shipped', 'success'].includes(state) || ['shipped','ready_to_ship','shipped_partial'].includes(record.state)) return null;
-  if (['on hold','payment pending','cancelled','canceled','failed'].includes(state)) return 'delayed';
-  const raw = provider.ExpectedShipDate ?? provider.ExpectedDate;
-  const deadline = raw ? new Date(raw) : new Date(productionDeadline(record.payment_created_at || record.created_at) || NaN);
-  if (raw && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(raw)) deadline.setUTCHours(23,59,59,999);
-  if (Number.isFinite(deadline.getTime()) && deadline.getTime() < now) return 'delayed';
-  if (state === 'in production') return 'creating';
-  if (state === 'ready to ship') return 'ready';
-  if (['new','preparing to release','ready to release'].includes(state)) return 'accepted';
-  return null;
-}
-
 // The observation and outbox entry commit together. New reads cannot enqueue
 // a backwards milestone, and retries cannot duplicate a message.
 export async function recordProgress(db, env, orderId, stage, evidence = 'apliiq') {
@@ -33,6 +20,7 @@ export async function recordProgress(db, env, orderId, stage, evidence = 'apliiq
   return db.sql`WITH candidate AS (
     UPDATE aha_fulfillment_orders f SET customer_progress_rank=greatest(f.customer_progress_rank,${progress.rank})
     WHERE f.square_order_id=${orderId} AND f.state<>'ignored'
+      AND (${stage} NOT IN ('accepted','creating','ready') OR f.state NOT IN ('held','attention','uncertain'))
       AND COALESCE((SELECT notification_email FROM aha_checkout_sessions WHERE square_order_id=f.square_order_id LIMIT 1),f.customer_email) ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
       AND NOT EXISTS(SELECT 1 FROM aha_order_financials m WHERE m.square_order_id=f.square_order_id
         AND (m.refund_state<>'none' OR m.cancellation_state<>'none' OR m.dispute_state='open'))
@@ -61,11 +49,24 @@ export async function progressStillDue(db,row) {
   const progress=PROGRESS[stage];
   if(!progress) return false;
   const orderId=String(row.dedupe_key).split(':')[0];
-  const [eligible]=await db.sql`SELECT 1 FROM aha_fulfillment_orders f WHERE f.square_order_id=${orderId} AND f.state<>'ignored'
+  const [eligible]=await db.sql`SELECT f.state,f.provider_status,f.provider_expected_at,f.payment_created_at,f.created_at
+    FROM aha_fulfillment_orders f WHERE f.square_order_id=${orderId} AND f.state<>'ignored'
     AND NOT EXISTS(SELECT 1 FROM aha_order_financials m WHERE m.square_order_id=f.square_order_id
       AND (m.refund_state<>'none' OR m.cancellation_state<>'none' OR m.dispute_state<>'none'))
     AND (${progress.rank}=0 OR ${progress.rank}>=f.customer_progress_rank)
     AND (${stage} NOT IN ('accepted','creating','ready','delayed') OR f.state NOT IN ('shipped','shipped_partial','ready_to_ship'))
     AND (${stage}<>'delivery_issue' OR f.delivered_at IS NULL)`;
-  return Boolean(eligible);
+  if (!eligible) return false;
+  if (['delivered','delivery_issue'].includes(stage)) return true;
+  const review = ['held','attention','uncertain'].includes(eligible.state) || supplierPaused(eligible);
+  // The generic delay update ranks separately from production. A newer
+  // cancellation must silence a queued positive update, and vice versa.
+  if (review) return stage === 'delayed';
+  const current = supplierMilestone(eligible, {
+    Status: eligible.provider_status, ExpectedShipDate: eligible.provider_expected_at,
+  });
+  // Missing status cannot override a known late order. Explicit manual
+  // progress remains valid if there was no supplier snapshot or delay.
+  if (!eligible.provider_status && !current) return stage !== 'delayed';
+  return current === stage;
 }

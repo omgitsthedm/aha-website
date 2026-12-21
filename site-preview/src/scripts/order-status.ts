@@ -1,8 +1,9 @@
 // The private order page: reads the signed link, asks /api/orders/status and shows
 // where the order is, with an estimated arrival until it ships.
-import { arrivalWindow, formatDay } from "./delivery";
+import { addBusinessDays, arrivalWindow, formatDay } from "./delivery";
+import plan from "../data/delivery.json" with { type: "json" };
 
-type View = { orderNumber: string; stage: "paid" | "production" | "creating" | "ready" | "delivered" | "shipped" | "review" | "partial" | "refunded" | "cancelled"; paidAt: string | null; items: Array<{ title: string; size: string | null; quantity: number }>; tracking: Array<{ carrier: string | null; number: string | null; url: string | null }> };
+type View = { orderNumber: string; domesticEstimate?: boolean; revisedShipDay?: string; stage: "paid" | "delayed" | "production" | "creating" | "ready" | "delivered" | "shipped" | "review" | "partial" | "refunded" | "cancelled"; paidAt: string | null; items: Array<{ title: string; size: string | null; quantity: number }>; tracking: Array<{ carrier: string | null; number: string | null; url: string | null }> };
 const params = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const note = $("[data-order-note]");
@@ -22,15 +23,33 @@ async function load() {
   $("[data-order-lede]").textContent = paid ? `Placed ${formatDay(paid)}.` : "Payment received.";
   const order = ["paid", "production", "creating", "shipped", "delivered"];
   const reached = view.stage === "partial" || view.stage === "ready" ? 2 : order.indexOf(view.stage);
-  document.querySelectorAll<HTMLElement>("[data-step]").forEach((step, index) => { step.classList.toggle("is-done", index <= reached); step.toggleAttribute("aria-current", index === reached); });
-  $("[data-order-steps]").hidden = false;
-  if (view.stage === "review") note.textContent = "Your order needs a closer look. Contact us with your order number for an update.";
+  document.querySelectorAll<HTMLElement>("[data-step]").forEach((step, index) => {
+    step.classList.toggle("is-done", index <= reached);
+    if (index === reached) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  });
+  $("[data-order-steps]").hidden = reached < 0;
+  if (view.stage === "review") note.textContent = "Your order is under review. For an update, choose “Order question” in the form below.";
+  else if (view.stage === "delayed") note.textContent = "Your order is taking longer than expected. For an update, choose “Order question” below.";
   else if (view.stage === "partial") note.textContent = "Part of your order has shipped. The remaining pieces are still being prepared.";
   else if (view.stage === "refunded") note.textContent = "Your payment has been refunded. Your bank determines when it appears on your statement.";
   else if (view.stage === "cancelled") note.textContent = "Your order has been cancelled. Contact us if you need help with its payment status.";
   else if (view.stage === "delivered") note.textContent = "Your order has arrived. If anything is missing, use the request form below.";
   else if (view.stage === "ready") note.textContent = "Your pieces are being checked and packed. Tracking will appear when they ship.";
-  else if (view.stage !== "shipped" && paid) { const { shipsBy, latest } = arrivalWindow(paid); note.textContent = `Estimated to ship by ${formatDay(shipsBy)} and arrive in the U.S. by ${formatDay(latest)}.`; }
+  else if (view.stage !== "shipped" && paid) {
+    const initial = arrivalWindow(paid);
+    // Interpret a calendar date in the visitor's locale. Midnight UTC would
+    // silently move the displayed day back by one in the Americas.
+    const revised = view.revisedShipDay ? new Date(view.revisedShipDay + "T00:00:00") : null;
+    const later = revised && revised > initial.shipsBy ? revised : null;
+    const shipsBy = later ?? initial.shipsBy;
+    const latest = later ? addBusinessDays(later, plan.domesticShippingBusinessDays[1]! + plan.bufferBusinessDays) : initial.latest;
+    note.textContent = shipsBy.setHours(23, 59, 59, 999) < Date.now()
+      ? "For an updated ship date, choose “Order question” below."
+      : `${later ? "Your order is now estimated" : "Estimated"} to ship by ${formatDay(shipsBy)}` + (view.domesticEstimate
+        ? ` and arrive in the U.S. by ${formatDay(latest)}.`
+        : ". Check tracking after it ships for an arrival estimate.");
+  }
   else if (view.stage === "shipped") note.textContent = "Your order has shipped. Carrier scans can take a day to appear.";
   if (view.tracking.length) {
     const box = $("[data-order-tracking]");

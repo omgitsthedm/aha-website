@@ -70,7 +70,7 @@ function initBuyBar() {
   const selected = () => query<HTMLInputElement>(form, "[data-cart-variant]:checked");
   const refresh = () => { const size = selected()?.dataset.size; action.textContent = added ? "View bag " : size ? `Add ${size} to bag` : "Choose a size"; };
   action.addEventListener("click", () => {
-    if (added) { location.href = "/checkout/"; return; }
+    if (added) { query<HTMLAnchorElement>(document, "[data-cart-link]")!.click(); return; }
     if (selected()) { form.requestSubmit(); return; }
     form.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
     query<HTMLInputElement>(form, "[data-cart-variant]")?.focus({ preventScroll: true });

@@ -57,11 +57,16 @@ export function feedXml(list,origin,channel='google'){
   const axes = channel === 'google' ? merchantVariationAxes(product, otherColors(product, list)) : [];
   return product.variants.map(variant => {
   const {googleProductCategory,productType}=feedMetadata(product);
-  const title=`${product.title} — ${product.color} — ${variant.size}`;
+  // Keep the control colors and other destinations on the existing product name.
+  const title=channel==='google' && product.slug==='insomniac-ss4500-black'
+    ? `Black Graphic Hoodie with Back Print — Insomniac — ${variant.size}`
+    : `${product.title} — ${product.color} — ${variant.size}`;
   // Both Meta shops share this feed; do not mislabel Instagram visits as Facebook.
   const link=`${origin}/shop/${product.slug}/?size=${encodeURIComponent(variant.size)}&utm_source=${channel}&utm_medium=${channel==='google'?'organic':'organic_social'}&utm_campaign=shopping`;
   return '<item>'+[
-   tag('id',variant.id),tag('item_group_id',merchantGroupId(product)),tag('title',title),tag('description',product.description),
+   tag('id',variant.id),tag('item_group_id',merchantGroupId(product)),
+   // Google ignores structured attributes if plain duplicates exist. Keep Meta's original fields.
+   ...(channel === 'google' ? [] : [tag('title',title),tag('description',product.description)]),
    ...(channel === 'google' ? googleShoppingDetails(product, variant, axes) : []),
    `<g:structured_title>${tag('digital_source_type','trained_algorithmic_media')}${tag('content',title)}</g:structured_title>`,
    `<g:structured_description>${tag('digital_source_type','trained_algorithmic_media')}${tag('content',product.description)}</g:structured_description>`,

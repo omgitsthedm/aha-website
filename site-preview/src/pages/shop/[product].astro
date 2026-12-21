@@ -5,7 +5,7 @@ import ProductCard from '../../components/ProductCard.astro';
 import products from '../../data/products.json';
 import { garmentGroup, measurementGuide, swatchFor } from '../../../server/catalog/garments.mjs';
 import { otherColors } from '../../../server/catalog/merchant-groups.mjs';
-import { recommendationsFor } from '../../../server/catalog/recommendations.mjs';
+import { collectionLinkFor, recommendationsFor } from '../../../server/catalog/recommendations.mjs';
 import { productDescription } from '../../../server/catalog/metadata.mjs';
 import { dropFor, dropNote, dropStage } from '../../../server/catalog/drops.mjs';
 import { isOffSale } from '../../../server/catalog/off-sale.mjs';
@@ -22,6 +22,7 @@ const siblings: typeof products = otherColors(product, products);
 const drop = dropStage(dropFor(product.slug)) === 'released' ? null : dropFor(product.slug);
 // Off sale (src/data/off-sale.json): kept for Restore to sale, but not indexed and not offered.
 const offSale = isOffSale(product.slug);
+const collectionLink = collectionLinkFor(product, products);
 const productSchema = productGroupSchema(product, products, origin);
 ---
 <Site title={`${product.title} — ${product.color}`} description={productDescription(product)} image={gallery[0]!.feedImage} imageAlt={gallery[0]!.alt} imageWidth={gallery[0]!.width} imageHeight={gallery[0]!.height} noindex={offSale} preloadImage={{src:gallery[0]!.src,srcset:gallery[0]!.srcset,sizes:'(max-width: 760px) calc(88vw - 36px), 46vw'}}>
@@ -47,10 +48,10 @@ const productSchema = productGroupSchema(product, products, origin);
      {product.variants.map(v=><label><input type="radio" name="size" value={v.id} data-cart-variant data-size={v.size} data-sku={v.sku}/><span>{v.size}</span></label>)}
     </div>
     <label class="quantity-field">Quantity <input data-cart-quantity name="quantity" type="number" min="1" max="10" step="1" value="1" inputmode="numeric" /></label>
-    <button type="submit" class="button add-to-bag">Add to bag <span aria-hidden="true">+</span></button>
-    <button type="submit" class="button button-secondary buy-now" data-buy-now>Buy now </button>
+    <button type="submit" class="button add-to-bag" disabled>Add to bag <span aria-hidden="true">+</span></button>
+    <button type="submit" class="button button-secondary buy-now" data-buy-now disabled>Buy now </button>
     <button type="button" class="text-button save-piece" data-save={product.slug} aria-pressed="false" hidden>Save for later</button>
-    <p class="cart-add-status" data-cart-add-status aria-live="polite"></p>
+    <p class="cart-add-status" data-cart-add-status aria-live="polite">If the buttons stay disabled, enable JavaScript and reload this page in your browser.</p>
     <div class="express-pay" data-express hidden><p class="label">Or pay now</p><button type="button" class="apple-pay-button" data-express-apple aria-label="Buy with Apple Pay" hidden><span aria-hidden="true"> Pay</span></button><div id="aha-express-google" data-express-google></div><p class="checkout-note" data-express-status aria-live="polite"></p></div>
    </form>
 
@@ -58,6 +59,7 @@ const productSchema = productGroupSchema(product, products, origin);
    <details open><summary>Fit &amp; fabric</summary><ul class="product-facts"><li>{product.fit}.</li>{product.typeLabel !== "Beanie" && <li>{product.weightOz} oz {product.fabricType}.</li>}<li>{product.composition}.</li>{product.constructionDetails.map((detail) => <li>{detail}</li>)}{product.blank && <li>Blank: {product.blank}.</li>}<li>{product.typeLabel === "Beanie" ? "Embroidered" : "Printed"} to order in the United States{product.printMethod ? `, ${product.printMethod}` : ""}.</li></ul></details>
    <details><summary>Shipping &amp; returns</summary><p>Made to order. Production usually takes about a week; transit time depends on the destination.</p><p>Need an exchange or refund? Absolutely. Contact us within 30 days of delivery and we’ll help. No return shipment is required for an approved request.</p><p><a href="/shipping/">Shipping details</a> · <a href="/returns/">Exchanges &amp; refunds</a></p></details>
    <details><summary>Care</summary><p>Follow the label on your garment. Where permitted, wash cold and inside out. Do not iron directly on the {product.typeLabel === "Beanie" ? "embroidery" : "print"}.</p></details>
+   {collectionLink && <a class="text-link" href={collectionLink.href}>{collectionLink.label}</a>}
   </div>
  </section>
  <Fragment set:html={measurementGuide(product)} />
@@ -74,4 +76,4 @@ const productSchema = productGroupSchema(product, products, origin);
   if(option){option.checked=true;if(amount&&Number.isInteger(quantity)&&quantity>=1&&quantity<=10)amount.value=String(quantity);}
  </script>
 </Site>
-<script src="../../scripts/cart.ts"></script>
+<script src="../../scripts/product-purchase.ts"></script>
