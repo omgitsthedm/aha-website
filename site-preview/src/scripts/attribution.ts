@@ -42,9 +42,9 @@ function storedConsent(): Consent {
   if (current && typeof current.analytics === "boolean" && typeof current.marketing === "boolean") return current;
   try {
     const value = JSON.parse(localStorage.getItem(CONSENT_KEY) || "null") as Partial<Consent> | null;
-    if (value && typeof value.analytics === "boolean" && typeof value.marketing === "boolean" && typeof value.at === "number" && Date.now() - value.at < 180 * 24 * 60 * 60 * 1000) return value as Consent;
+    if (value && typeof value.analytics === "boolean" && typeof value.marketing === "boolean" && typeof value.at === "number" && value.at <= Date.now() && Date.now() - value.at < 180 * 24 * 60 * 60 * 1000) return value as Consent;
   } catch { /* Storage is optional. */ }
-  return { analytics: true, marketing: !gpcEnabled(), at: Date.now() };
+  return { analytics: false, marketing: false, at: Date.now() };
 }
 function safeValue(value: string | null, utm = false) {
   // Both anchored allowlists already enforce length and exclude emails, URLs and query strings.

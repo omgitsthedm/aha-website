@@ -16,10 +16,10 @@ const enabled=banner?.dataset.trackingEnabled==='true'&&liveHost;
 const key='aha-cookie-choices-v1';
 const maxAge=180*24*60*60*1000;
 const gpc=(navigator as Navigator&{globalPrivacyControl?:boolean}).globalPrivacyControl===true;
-let consent:Consent;
-try{const raw=JSON.parse(localStorage.getItem(key)||'null');if(raw&&typeof raw.analytics==='boolean'&&typeof raw.marketing==='boolean'&&Date.now()-raw.at<maxAge)consent=raw;}catch{/* Storage is optional. */}
-// A new visitor receives the storefront default without writing a synthetic consent click.
-consent ??= {analytics:true,marketing:!gpc,at:Date.now()};
+let consent:Consent={analytics:false,marketing:false,at:0};
+let hasChoice=false;
+try{const raw=JSON.parse(localStorage.getItem(key)||'null');if(raw&&typeof raw.analytics==='boolean'&&typeof raw.marketing==='boolean'&&Number.isFinite(raw.at)&&raw.at<=Date.now()&&Date.now()-raw.at<maxAge){consent=raw;hasChoice=true;}}catch{/* Storage is optional. */}
+// No optional vendor may start from an absent or expired choice.
 setAttributionConsent(consent);
 retryCheckoutPrivacyWithdrawal();
 window.addEventListener("online", retryCheckoutPrivacyWithdrawal);
@@ -187,7 +187,7 @@ function activate(value:Consent){
 }
 function clearPostHogStorage(){try{for(const name of Object.keys(localStorage))if(name.startsWith('ph_'))localStorage.removeItem(name);}catch{/* Storage is optional. */}}
 function clearCookies(){for(const entry of document.cookie.split(';')){const name=entry.trim().split('=')[0] || '';if(!/^(_ga|_gid|_gat|_fbp|_fbc|ph_)/.test(name))continue;for(const domain of ['',`; domain=${location.hostname}`,'; domain=.afterhoursagenda.com'])document.cookie=`${name}=; Max-Age=0; path=/${domain}; SameSite=Lax`;}}
-if(banner)banner.hidden=true;
+if(banner)banner.hidden=hasChoice;
 // A page prerendered on hover counts only once the visitor actually opens it.
 if((document as Document&{prerendering?:boolean}).prerendering)document.addEventListener('prerenderingchange',()=>activate(consent),{once:true});else activate(consent);
 document.querySelectorAll<HTMLButtonElement>('[data-consent]').forEach(button=>button.addEventListener('click',async()=>{
@@ -196,7 +196,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-consent]').forEach(button=>b
  consent=value;
  setAttributionConsent(value);
  let persisted=true;
- try{localStorage.setItem(key,JSON.stringify(value));}catch{persisted=false;}
+ try{localStorage.setItem(key,JSON.stringify(value));}catch{
+   persisted=false;
+   // A full storage quota can prevent writes while an old grant is still readable.
+   try{localStorage.removeItem(key);}catch{/* This document still uses the new choice. */}
+ }
  if(banner)banner.hidden=true;
  if(!value.marketing&&previous.marketing)window.fbq?.('consent','revoke');
  if(!value.analytics&&previous.analytics){window.gtag?.('consent','update',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});window.posthog?.opt_out_capturing?.();clearPostHogStorage();}

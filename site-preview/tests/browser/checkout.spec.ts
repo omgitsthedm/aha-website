@@ -43,6 +43,12 @@ async function mockSquare(page: import("@playwright/test").Page, cashApp = false
 }
 
 test("checkout: server quote then card payment never sends client money", async ({ page }) => {
+  // Identifier and campaign assertions require a previously granted choice.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("aha-cookie-choices-v1")) {
+      localStorage.setItem("aha-cookie-choices-v1", JSON.stringify({analytics:true,marketing:true,at:Date.now()}));
+    }
+  });
   const quoteBodies: unknown[] = [];
   const paymentBodies: Record<string, unknown>[] = [];
   await mockSquare(page);
@@ -191,6 +197,12 @@ test("checkout: rejects tampered or future saved attribution", async ({ page }) 
 });
 
 test("checkout: keeps only allowed campaign values and drops them after a marketing opt-out", async ({ page }) => {
+  // Identifier and campaign assertions require a previously granted choice.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("aha-cookie-choices-v1")) {
+      localStorage.setItem("aha-cookie-choices-v1", JSON.stringify({analytics:true,marketing:true,at:Date.now()}));
+    }
+  });
   const quoteBodies: Record<string, unknown>[] = [];
   await mockSquare(page);
   await page.route("**/api/checkout/config", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ appId: "public-app", locationId: "location", countryCode: "US", currencyCode: "USD", methods: { card: false, applePay: false, googlePay: false, afterpay: false, cashAppPay: false } }) }));
@@ -538,4 +550,18 @@ test("address corrections stay by each field, never send bad quotes and keep for
   await submit.click();
   await expect.poll(() => quotes.length).toBe(1);
   expect(quotes[0]).toMatchObject({ shippingAddress: { region: "Arizona", postalCode: "85004-1234" } });
+});
+
+test("a fresh checkout sends no attribution without permission", async ({page}) => {
+  await mockSquare(page);
+  await page.route("**/api/checkout/config", route => route.fulfill({json:{appId:"sandbox-test", locationId:"test", environment:"sandbox"}}));
+  await page.route("**/api/checkout/quote", route => route.fulfill({json:quote}));
+  await page.goto("/checkout/?products=R5UCZCGSJMR3Z4HJDVOD3ZIK%3A1&utm_source=google&gclid=unapproved");
+  await fillAddress(page);
+  const request=page.waitForRequest("**/api/checkout/quote");
+  await page.getByRole("button",{name:"Confirm total",exact:true}).click();
+  const payload=(await request).postDataJSON().marketing;
+  expect(payload.analytics.consent).toBe(false);
+  expect(payload.marketing.consent).toBe(false);
+  expect(JSON.stringify(payload)).not.toMatch(/unapproved|gaClientId|gaSessionId|utm_source|posthogDistinctId/);
 });

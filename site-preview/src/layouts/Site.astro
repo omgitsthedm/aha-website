@@ -1,4 +1,5 @@
 ---
+import SiteCredit from '../components/SiteCredit.astro';
 import { documentTitle } from '../../server/catalog/metadata.mjs';
 import { imageUrl, imageSrcset } from '../../server/catalog/image-urls.mjs';
 import { RETURN_POLICY } from '../../server/catalog/offer-terms.mjs';
@@ -222,10 +223,7 @@ const schema = {
           <a href="/accessibility/">Accessibility</a>
           <button type="button" class="privacy-button" data-privacy-settings>Privacy choices</button>
         </nav>
-        <a class="creator-credit" href="https://littlefightnyc.com/">
-          <img src="/brand/little-fight-nyc-tugboat-orange.svg" width="27" height="18" alt="" loading="lazy" />
-          <span>created by <strong>Little Fight NYC</strong></span>
-        </a>
+        <SiteCredit />
       </div>
     </footer>
     {path.startsWith("/shop/") && path !== "/shop/" && <ProductTools />}
