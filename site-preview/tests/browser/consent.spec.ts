@@ -14,11 +14,14 @@ async function saveChoice(page: Page, choice: {analytics:boolean;marketing:boole
   await page.addInitScript((value) => { if (!localStorage.getItem('aha-cookie-choices-v1')) localStorage.setItem('aha-cookie-choices-v1', JSON.stringify({...value,at:Date.now()})); }, choice);
 }
 
-test('new visitors use the storefront default without a banner or synthetic saved choice', async ({page}) => {
+test('new visitors see a choice before any tracking or storage', async ({page}) => {
   const requested = await capture(page);
   await page.goto('/shop/yikes-crewneck/');
-  await expect(page.locator('.cookie-banner')).toBeHidden();
+  await expect(page.locator('.cookie-banner')).toBeVisible();
   expect(await page.evaluate(()=>localStorage.getItem('aha-cookie-choices-v1'))).toBeNull();
+  expect(requested).toEqual([]);
+  await page.locator('[data-consent="all"]').click();
+  await expect(page.locator('.cookie-banner')).toBeHidden();
   if (!production) { expect(requested).toEqual([]); return; }
   await expect.poll(()=>requested.length).toBe(2);
   expect(requested).toEqual(expect.arrayContaining([expect.stringContaining('googletagmanager.com'),expect.stringContaining('/api/partytown/meta-pixel/bootstrap')]));
@@ -35,6 +38,7 @@ test('new visitors use the storefront default without a banner or synthetic save
 });
 
 test('a sole One Size variation receives the same GA4 item id without a shopper selection', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await capture(page);
   await page.goto('/shop/after-hours-agenda-heritage-beanie-sp12-black/');
@@ -59,6 +63,7 @@ test('saved Essential only remains off and the footer exposes privacy controls',
 });
 
 test('an in-page Essential-only choice prevents deferred vendor SDK insertion when storage is blocked', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await page.addInitScript(() => {
     const callbacks: Array<() => void> = [];
@@ -82,6 +87,7 @@ test('an in-page Essential-only choice prevents deferred vendor SDK insertion wh
 });
 
 test('a storage-blocked opt-out and re-enable keeps a loaded Meta bridge instead of replacing it', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await page.addInitScript(() => Object.defineProperty(Storage.prototype, 'setItem', {configurable:true,value:() => { throw new DOMException('Storage blocked'); }}));
   const requested = await capture(page);
@@ -111,6 +117,7 @@ test('a storage-blocked opt-out and re-enable keeps a loaded Meta bridge instead
 });
 
 test('an Essential-only choice stays in effect when browser storage is blocked', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await page.addInitScript(() => Object.defineProperty(Storage.prototype, 'setItem', { configurable: true, value: () => { throw new DOMException('Storage blocked'); } }));
   const requested = await capture(page);
@@ -150,7 +157,8 @@ test('saved Analytics only queues product events, strips unrelated query data, a
   expect(requested).toHaveLength(1);
 });
 
-test('the default marketing setting queues only explicit product and quoted-checkout events; it never fabricates a purchase', async ({page}) => {
+test('explicit marketing opt-in queues only explicit product and quoted-checkout events; it never fabricates a purchase', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   const requested = await capture(page);
   await page.route('**/api/checkout/quote',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({checkoutId:'consent-quote',checkoutToken:'safe-token',expiresAt:'2030-01-01T00:00:00.000Z',currency:'USD',lineItems:[{variationId:'WFAIFUKSQXCUDRHPTMAWO2UM',quantity:1,unitAmount:5500,totalAmount:5500}],subtotalAmount:5500,shippingAmount:0,taxAmount:446,totalAmount:5946,shippingLabel:'Free domestic shipping'})}));
@@ -179,7 +187,8 @@ test('the default marketing setting queues only explicit product and quoted-chec
   expect(JSON.stringify(after)).not.toContain('Purchase');
 });
 
-test('Global Privacy Control prevents Meta under the default setting', async ({page}) => {
+test('Global Privacy Control prevents Meta after an explicit opt-in', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   const requested = await capture(page);
   await page.addInitScript(()=>Object.defineProperty(navigator,'globalPrivacyControl',{value:true}));
@@ -205,7 +214,8 @@ async function mockCompletedCheckout(page: Page) {
   await page.route('**/api/checkout/pay',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({state:'completed',orderId:'AHA-tracking-1001',paymentId:'payment-test'})}));
 }
 
-test('default verified completion queues one GA4 and Meta Purchase with exact variant amounts and no contact data', async ({page}) => {
+test('opted-in verified completion queues one GA4 and Meta Purchase with exact variant amounts and no contact data', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await mockCheckoutCard(page);await mockCompletedCheckout(page);
   const requested=await capture(page);
@@ -242,6 +252,7 @@ test('saved Essential-only verified completion emits no GA4 or Meta Purchase', a
 });
 
 test('an email sign-up reports a lead with its page and never the address', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await capture(page);
   await page.route('**/api/updates/subscribe',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true})}));
@@ -257,6 +268,7 @@ test('an email sign-up reports a lead with its page and never the address', asyn
 });
 
 test('a page prerendered on hover sends nothing until the visitor opens it', async ({page}) => {
+  await saveChoice(page,{analytics:true,marketing:true});
   test.skip(!production, 'Production-only integrations stay disabled in preview.');
   await capture(page);
   await page.addInitScript(() => { Object.defineProperty(Document.prototype, 'prerendering', { configurable: true, get: () => (window as Window & {__opened?: boolean}).__opened !== true }); });
@@ -272,6 +284,7 @@ test('a page prerendered on hover sends nothing until the visitor opens it', asy
 
 
 test('error telemetry omits customer details and stops after consent withdrawal',async ({page})=>{
+  await saveChoice(page,{analytics:true,marketing:true});
  test.skip(!production,'Production integration is tested with vendor network blocked.');
  await page.goto('/checkout/?o=private-order&k=secret-link');
  // Enable the sanitized capture path with an inert key; vendor networking is blocked.
