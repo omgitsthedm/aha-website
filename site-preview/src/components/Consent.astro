@@ -7,6 +7,24 @@ const enabled=import.meta.env.AHA_PRODUCTION_BUILD==='approved';
  <p>Allow analytics to count visits? Allow all also enables marketing. You can change this in the footer. <a href="/privacy/">Privacy details</a></p>
  <div class="cookie-actions"><button type="button" data-consent="essential">Essential only</button><button type="button" data-consent="analytics">Analytics only</button><button type="button" data-consent="all">Allow all</button></div>
 </aside>
+<script is:inline>
+  // Reserve the consent panel's natural height before the main document is parsed.
+  // This only controls presentation. tracking.ts still validates consent and is
+  // the sole authority for activating optional vendors. With no JS, keep the
+  // unavailable buttons hidden (no optional vendor is loaded).
+  (() => {
+    const banner = document.querySelector('.cookie-banner');
+    let hasChoice = false;
+    try {
+      const raw = JSON.parse(localStorage.getItem('aha-cookie-choices-v1') || 'null');
+      const now = Date.now();
+      hasChoice = Boolean(raw && typeof raw.analytics === 'boolean' &&
+        typeof raw.marketing === 'boolean' && Number.isFinite(raw.at) &&
+        raw.at <= now && now - raw.at < 180 * 24 * 60 * 60 * 1000);
+    } catch { /* The unsaved choices are still available. */ }
+    if (banner) banner.hidden = hasChoice;
+  })();
+</script>
 {enabled && <script is:inline type="text/partytown">
   // Initialize the worker queue before Partytown forwards Meta page events.
   // This creates no vendor request; tracking.ts still gates every SDK load.

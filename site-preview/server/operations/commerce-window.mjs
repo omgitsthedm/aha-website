@@ -1,4 +1,4 @@
-import { allowIdle, completedIdleJobs } from "./idle-window.mjs";
+import { allowIdle, completedIdleJobs, logIdleDiagnostic } from "./idle-window.mjs";
 import { commerceHealth, runCommerceMonitor } from "./commerce.mjs";
 import { commerceConfiguration } from "./commerce-config.mjs";
 
@@ -31,7 +31,7 @@ export async function prepareWindow({ db, store, env, deployId, now = () => new 
   const report = await commerceHealth({ db, env, now, checkMonitor: false });
   if (!report.ok || now() - since >= minute) return false;
   await runCommerceMonitor({ db, env, now, inspect: async () => report });
-  await allowIdle({ db, store, deployId, report, tracking, now: now().getTime() });
+  await allowIdle({ db, store, deployId, report, tracking, now: now().getTime(), observe: since.getUTCMinutes() === 7 ? logIdleDiagnostic : undefined });
   await store.setJSON(key, { deployId, tracking, report });
   return true;
 }
@@ -80,7 +80,7 @@ export async function monitorWindow({ getDb, getStore, env, deployId, now = () =
       const since = new Date((Math.floor(current.getTime() / minute) - 1) * minute);
       const tracking = env.get("AHA_TRACKING_ENABLED") === "true";
       if (await workersCompleted(db, since, tracking)) {
-        await allowIdle({db, store:getStore(), deployId, report, tracking, now:now().getTime()});
+        await allowIdle({db, store:getStore(), deployId, report, tracking, now:now().getTime(), observe:logIdleDiagnostic});
       }
     } catch { /* Never change the outcome of the actual monitor. */ }
   }

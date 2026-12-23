@@ -7,6 +7,27 @@ const denied = () => {
   });
 };
 
+for (const viewport of [{width:320,height:568},{width:390,height:650}]) {
+  test(`first-visit privacy choices do not cover Quick add or the bag card at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto(hoodie + "?size=XL");
+    const banner = page.getByRole("complementary", {name:"Privacy choices"});
+    await expect(banner).toBeVisible();
+    await expect(banner.getByRole("button", {name:"Essential only"})).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("aha-cookie-choices-v1"))).toBeNull();
+    const bar = page.getByRole("region", {name:"Quick add"});
+    await bar.getByRole("button", {name:"Add XL to bag"}).click();
+    const panel = page.getByRole("region", {name:"Added to your bag"});
+    await expect(panel).toBeVisible();
+    await panel.getByText("Keep shopping").click();
+    await bar.getByRole("button", {name:"View bag"}).click();
+    await expect(page).toHaveURL(/\/checkout\/$/);
+    await expect(page.locator(".bag-line")).toHaveCount(1);
+    await expect(page.getByRole("complementary", {name:"Privacy choices"})).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("aha-cookie-choices-v1"))).toBeNull();
+  });
+}
+
 test("bag recovery: preserve multiple sizes on a phone and restore only the selected quantities in another browser", async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.addInitScript(denied);

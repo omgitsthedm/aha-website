@@ -260,6 +260,8 @@ test("early commerce check records a real healthy sweep, normal tick avoids SQL 
 import { allowIdle, completedIdleJobs, idleWorker, idleReport, signalActivity } from "../server/operations/idle-window.mjs";
 import { publishSnapshot, readSnapshot } from "../server/operations/health-snapshot.mjs";
 
+const emptyIdleFlags = { checkout:false, fulfillment:false, notifications:false, square_events:false, commerce_events:false, tracking:false, recent_receipt:false };
+
 test("empty hourly SQL checkpoint authorizes three checked idle ticks, never a fourth", async (t) => {
   const {db,pg} = await database(t);
   const data = new Map();
@@ -312,7 +314,7 @@ test("empty hourly SQL checkpoint authorizes three checked idle ticks, never a f
   assert.equal(await signalActivity(storeFn),true);
   assert.equal(await check(tick),false);
   assert.equal(await signalActivity(()=>{throw Error("offline")}),false);
-  assert.equal(await allowIdle({...args,store:{...store,get:async()=>null},db:{sql:async()=>[{busy:true}]}}),false);
+  assert.equal(await allowIdle({...args,store:{...store,get:async()=>null},db:{sql:async()=>[{...emptyIdleFlags, checkout:true}]}}),false);
   assert.equal(await allowIdle({...args,report:{...report,ok:false}}),false);
   assert.equal((await pg.query("SELECT count(*) AS n FROM aha_order_notifications")).rows[0].n,0);
 });
@@ -321,7 +323,7 @@ test("an idle day keeps 96 monitor ticks with 24 full windows, including slow ho
   const data = new Map();
   const store = {get:async k=>data.get(k) ?? null, setJSON:async(k,x)=>data.set(k,x)};
   const context={deploy:{id:"prod"}};
-  const db={sql:async()=>[{busy:false}]};
+  const db={sql:async()=>[{...emptyIdleFlags}]};
   let sweeps=0, idle=0;
   for(let tick=0;tick<96;tick++){
     const now = Date.UTC(2026,11,20,0,7+tick*15,10);
@@ -366,4 +368,63 @@ test("idle check requires both delivery records, keeps pending and partial shipm
   await pg.query("UPDATE aha_fulfillment_orders SET delivered_at=now() WHERE square_order_id='new'");
   assert.equal(await check(),true);
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM aha_shipment_tracking WHERE delivered_at IS NULL")).rows[0].n,2);
+});
+
+
+test("idle diagnostics identify every queue blocker using fixed boolean flags, and fail closed", async () => {
+  const stamp=Date.UTC(2026,11,20,11,7,10);
+  const report={ok:true,checkedAt:new Date(stamp).toISOString(),problems:[]};
+  const data=new Map(); const observed=[];
+  const store={get:async k=>data.get(k)??null,setJSON:async(k,v)=>data.set(k,v)};
+  const observe=(reason,flags)=>observed.push({reason,flags});
+  const args={store,deployId:"release",tracking:false,now:stamp,report,observe};
+  for(const key of Object.keys(emptyIdleFlags)){
+    const flags={...emptyIdleFlags,[key]:true};
+    assert.equal(await allowIdle({...args,db:{sql:async()=>[{...flags, unrelated:"PRIVATE"}]}}),false);
+    assert.deepEqual(observed.pop(),{reason:"grant_queue_busy",flags});
+    assert.equal(data.has("empty-window-v1"),false);
+  }
+  for(const bad of [undefined,{...emptyIdleFlags,tracking:"false"},{...emptyIdleFlags,recent_receipt:null}]){
+    assert.equal(await allowIdle({...args,db:{sql:async()=>[bad]}}),false);
+    assert.deepEqual(observed.pop(),{reason:"grant_flags_invalid",flags:undefined});
+  }
+  const db={sql:async()=>[{...emptyIdleFlags}]};
+  assert.equal(await allowIdle({...args,db,report:{...report,ok:false}}),false);
+  assert.equal(observed.pop().reason,"grant_report_invalid");
+  data.set("activity-v1",{at:stamp,id:"PRIVATE"});
+  assert.equal(await allowIdle({...args,db}),false);
+  assert.deepEqual(observed.pop(),{reason:"grant_recent_or_invalid_activity",flags:undefined});
+  data.delete("activity-v1");
+  assert.equal(await allowIdle({...args,db:{sql:async()=>{throw new Error("PRIVATE");}}}),false);
+  assert.deepEqual(observed.pop(),{reason:"grant_dependency_failure",flags:undefined});
+  assert.equal(await allowIdle({...args,db,observe:()=>{throw new Error("PRIVATE");}}),true);
+  assert.ok(data.has("empty-window-v1"));
+  assert.equal(await allowIdle({...args,db}),true);
+  assert.deepEqual(observed.pop(),{reason:"grant_ready",flags:undefined});
+});
+
+test("quarter-hour idle report diagnostics explain fallback without leaking lease or activity data", async () => {
+  const stamp=Date.UTC(2026,11,20,11,7,10), tick=stamp+15*60000;
+  const report={ok:true,checkedAt:new Date(stamp).toISOString(),problems:[]};
+  const data=new Map(); const observed=[];
+  const store={get:async k=>data.get(k)??null,setJSON:async(k,v)=>data.set(k,v)};
+  const observe=(reason,flags)=>observed.push({reason,flags});
+  const context={deploy:{id:"private-release"}};
+  const probe=()=>idleReport(context,env,()=>store,tick,0,observe);
+  assert.equal(await probe(),null);
+  assert.deepEqual(observed.pop(),{reason:"lease_missing",flags:undefined});
+  const db={sql:async()=>[{...emptyIdleFlags}]};
+  assert.equal(await allowIdle({db,store,deployId:context.deploy.id,tracking:false,now:stamp,report}),true);
+  data.set("latest",report);
+  data.set("activity-v1",{id:"PRIVATE",at:tick});
+  assert.equal(await probe(),null);
+  assert.deepEqual(observed.pop(),{reason:"lease_activity_mismatch",flags:undefined});
+  data.delete("activity-v1");
+  assert.equal(await probe(),null);
+  assert.deepEqual(observed.pop(),{reason:"lease_worker_receipt_missing",flags:undefined});
+  data.set("latest",{...report,ok:false});
+  assert.equal(await probe(),null);
+  assert.deepEqual(observed.pop(),{reason:"lease_snapshot_mismatch",flags:undefined});
+  assert.equal(await idleReport(context,env,()=>{throw new Error("PRIVATE");},tick,0,observe),null);
+  assert.deepEqual(observed.pop(),{reason:"lease_dependency_failure",flags:undefined});
 });

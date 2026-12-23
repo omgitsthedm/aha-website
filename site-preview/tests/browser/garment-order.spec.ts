@@ -49,3 +49,25 @@ test('phone filters reserve their space before scripts arrive', async ({ page })
   await expect(page.locator('[data-type-filter]')).toBeVisible();
   expect(Math.abs((await search.boundingBox())!.y - before)).toBeLessThan(1);
 });
+
+test('saved Essential only keeps phone filters stable before consent scripts arrive', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 823 });
+  await page.addInitScript(() => localStorage.setItem('aha-cookie-choices-v1', JSON.stringify({
+    analytics: false, marketing: false, at: Date.now(),
+  })));
+  let release!: () => void;
+  const scripts = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/_astro/*.js', async route => { await scripts; await route.continue(); });
+  await page.goto('/shop/', { waitUntil: 'commit' });
+  const search = page.getByRole('searchbox', { name: 'Find a garment, color or design' });
+  try {
+    await expect(search).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Privacy choices' })).toBeHidden();
+    await page.evaluate(() => document.fonts.ready);
+    const before = (await search.boundingBox())!.y;
+    release();
+    await expect(page.locator('[data-type-filter]')).toBeVisible();
+    expect(Math.abs((await search.boundingBox())!.y - before)).toBeLessThan(1);
+    await expect(page.getByRole('complementary', { name: 'Privacy choices' })).toBeHidden();
+  } finally { release(); }
+});
