@@ -416,5 +416,4 @@ picture{display:block}
 .account-recovery summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700}
 .account-recovery p{font-size:.9rem;line-height:1.7}
 
-body:has(.cookie-banner:not([hidden])) footer:has(.lf-care){padding-bottom:calc(280px + env(safe-area-inset-bottom))}
 .cookie-actions button{min-height:44px}
